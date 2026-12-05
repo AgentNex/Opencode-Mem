@@ -82,6 +82,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// ctrl+c quits from every view, whether or not the search input has focus.
+	if msg.String() == "ctrl+c" {
+		return m, tea.Quit
+	}
+
 	if m.focus {
 		switch msg.Type {
 		case tea.KeyEsc:
@@ -96,15 +101,19 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.query = string(r[:len(r)-1])
 				m.refresh()
 			}
-		case tea.KeyRunes, tea.KeySpace:
+		case tea.KeyRunes:
 			m.query += string(msg.Runes)
+			m.refresh()
+		case tea.KeySpace:
+			// Space may arrive with empty Runes, so append it literally.
+			m.query += " "
 			m.refresh()
 		}
 		return m, nil
 	}
 
 	switch msg.String() {
-	case "q", "ctrl+c":
+	case "q":
 		return m, tea.Quit
 	case "/":
 		m.view = viewSearch
@@ -233,7 +242,7 @@ func (m Model) tabs() string {
 
 func (m Model) help() string {
 	if m.focus {
-		return "esc: clear  enter: done  q: quit"
+		return "esc: leave search  ctrl+c: quit"
 	}
 	return "/: search  r: recent  t: stats  enter: open  j/k: move  esc: back  q: quit"
 }

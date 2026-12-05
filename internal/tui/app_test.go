@@ -104,3 +104,57 @@ func TestQQuits(t *testing.T) {
 		t.Fatal("q did not return tea.Quit")
 	}
 }
+
+// TestSearchViewScopeVisibility saves one observation per scope and checks what
+// the search view shows for project "x". It relies on the store's default
+// visibility (SearchQuery.AllScopes false): rows of the project itself plus
+// global rows, never personal ones, and a global row saved under another
+// project is still visible.
+func TestSearchViewScopeVisibility(t *testing.T) {
+	s := tuiTestStore(t)
+	tuiSave(t, s, store.SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "x project item", Content: "c", Scope: "project"})
+	tuiSave(t, s, store.SaveInput{SessionID: "manual-save-y", Project: "y", Type: "bugfix", Title: "y project item", Content: "c", Scope: "project"})
+	tuiSave(t, s, store.SaveInput{SessionID: "manual-save-y", Project: "y", Type: "discovery", Title: "y global item", Content: "c", Scope: "global"})
+	tuiSave(t, s, store.SaveInput{SessionID: "manual-save-x", Project: "x", Type: "preference", Title: "x personal item", Content: "c", Scope: "personal"})
+
+	var m tea.Model = New(s, "x")
+	m = tuiRunes(m, "/")
+	m = tuiRunes(m, "item")
+	view := m.View()
+	for _, want := range []string{"x project item", "y global item"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("search view is missing %q:\n%s", want, view)
+		}
+	}
+	for _, unwanted := range []string{"y project item", "x personal item"} {
+		if strings.Contains(view, unwanted) {
+			t.Errorf("search view shows out-of-scope %q:\n%s", unwanted, view)
+		}
+	}
+}
+
+func TestCtrlCQuitsFromFocusedSearch(t *testing.T) {
+	s := tuiTestStore(t)
+	var m tea.Model = New(s, "x")
+	m = tuiRunes(m, "/")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if cmd == nil {
+		t.Fatal("ctrl+c returned no command while search was focused")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("ctrl+c did not return tea.Quit while search was focused")
+	}
+}
+
+func TestSpaceAppendsToSearch(t *testing.T) {
+	s := tuiTestStore(t)
+	tuiSave(t, s, store.SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "auth bug", Content: "c", Scope: "project"})
+	var m tea.Model = New(s, "x")
+	m = tuiRunes(m, "/")
+	m = tuiRunes(m, "auth")
+	// KeySpace arrives with no runes; it must still append a space.
+	m = tuiKey(m, tea.KeyMsg{Type: tea.KeySpace})
+	if !strings.Contains(m.View(), "auth ") {
+		t.Fatalf("space was not appended:\n%s", m.View())
+	}
+}
