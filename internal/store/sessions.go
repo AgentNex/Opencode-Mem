@@ -18,8 +18,8 @@ func DefaultSessionID(project string) string {
 // its project, returning the id.
 func (s *Store) EnsureSession(ctx context.Context, id, project, dir string) (string, error) {
 	_, err := s.DB.ExecContext(ctx,
-		`INSERT INTO sessions(id, project, directory) VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET project = excluded.project`,
-		id, project, dir,
+		`INSERT INTO sessions(id, project, directory, sync_id) VALUES(?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET project = excluded.project`,
+		id, project, dir, NewSyncID(),
 	)
 	if err != nil {
 		return "", fmt.Errorf("ensure session %s: %w", id, err)
@@ -35,8 +35,8 @@ func (s *Store) StartSession(ctx context.Context, project, dir string) (string, 
 			return "", err
 		}
 		res, err := s.DB.ExecContext(ctx,
-			`INSERT INTO sessions(id, project, directory, started_at) VALUES(?, ?, ?, datetime('now')) ON CONFLICT(id) DO NOTHING`,
-			id, project, dir,
+			`INSERT INTO sessions(id, project, directory, started_at, sync_id) VALUES(?, ?, ?, datetime('now'), ?) ON CONFLICT(id) DO NOTHING`,
+			id, project, dir, NewSyncID(),
 		)
 		if err != nil {
 			return "", fmt.Errorf("start session: %w", err)

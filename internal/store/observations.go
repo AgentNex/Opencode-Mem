@@ -60,8 +60,8 @@ func (s *Store) SaveObservation(ctx context.Context, in SaveInput) (SaveResult, 
 	// Mirrors EnsureSession, but on the transaction: with a single writer
 	// connection, calling s.DB from inside the transaction would deadlock.
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sessions(id, project, directory) VALUES(?, ?, '') ON CONFLICT(id) DO UPDATE SET project = excluded.project`,
-		in.SessionID, in.Project,
+		`INSERT INTO sessions(id, project, directory, sync_id) VALUES(?, ?, '', ?) ON CONFLICT(id) DO UPDATE SET project = excluded.project`,
+		in.SessionID, in.Project, NewSyncID(),
 	); err != nil {
 		return SaveResult{}, fmt.Errorf("save observation: ensure session %s: %w", in.SessionID, err)
 	}
@@ -93,6 +93,9 @@ func (s *Store) SaveObservation(ctx context.Context, in SaveInput) (SaveResult, 
 		); err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: bump duplicate %d: %w", id, err)
 		}
+		if err := s.enqueueObservation(ctx, tx, id, "upsert"); err != nil {
+			return SaveResult{}, err
+		}
 		if err := tx.Commit(); err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: commit: %w", err)
 		}
@@ -100,9 +103,9 @@ func (s *Store) SaveObservation(ctx context.Context, in SaveInput) (SaveResult, 
 
 	case errors.Is(err, sql.ErrNoRows):
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO observations(session_id, type, title, content, project, scope, topic_key, normalized_hash, last_seen_at, created_at, updated_at)
-			 VALUES(?, ?, ?, ?, ?, ?, NULL, ?, datetime('now'), datetime('now'), datetime('now'))`,
-			in.SessionID, in.Type, in.Title, in.Content, in.Project, in.Scope, hash,
+			`INSERT INTO observations(session_id, type, title, content, project, scope, topic_key, normalized_hash, last_seen_at, created_at, updated_at, sync_id)
+			 VALUES(?, ?, ?, ?, ?, ?, NULL, ?, datetime('now'), datetime('now'), datetime('now'), ?)`,
+			in.SessionID, in.Type, in.Title, in.Content, in.Project, in.Scope, hash, NewSyncID(),
 		)
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: insert: %w", err)
@@ -110,6 +113,9 @@ func (s *Store) SaveObservation(ctx context.Context, in SaveInput) (SaveResult, 
 		id, err := res.LastInsertId()
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: insert: %w", err)
+		}
+		if err := s.enqueueObservation(ctx, tx, id, "upsert"); err != nil {
+			return SaveResult{}, err
 		}
 		if err := tx.Commit(); err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: commit: %w", err)

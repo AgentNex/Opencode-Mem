@@ -29,9 +29,9 @@ func (s *Store) upsertTopic(ctx context.Context, tx *sql.Tx, in SaveInput) (Save
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO observations(session_id, type, title, content, project, scope, topic_key, normalized_hash, last_seen_at, created_at, updated_at)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), datetime('now'))`,
-			in.SessionID, in.Type, in.Title, in.Content, in.Project, in.Scope, in.TopicKey, hash,
+			`INSERT INTO observations(session_id, type, title, content, project, scope, topic_key, normalized_hash, last_seen_at, created_at, updated_at, sync_id)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), datetime('now'), ?)`,
+			in.SessionID, in.Type, in.Title, in.Content, in.Project, in.Scope, in.TopicKey, hash, NewSyncID(),
 		)
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: topic insert: %w", err)
@@ -39,6 +39,9 @@ func (s *Store) upsertTopic(ctx context.Context, tx *sql.Tx, in SaveInput) (Save
 		id, err := res.LastInsertId()
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: topic insert: %w", err)
+		}
+		if err := s.enqueueObservation(ctx, tx, id, "upsert"); err != nil {
+			return SaveResult{}, err
 		}
 		if err := tx.Commit(); err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: commit: %w", err)
@@ -69,8 +72,7 @@ func (s *Store) upsertTopic(ctx context.Context, tx *sql.Tx, in SaveInput) (Save
 	}
 	// The update happens in place, so the supersede event is recorded as a
 	// self-relation. One row per observation is enough: repeated updates must
-	// not accumulate identical relations. superseded_by is left alone until
-	// sync ids exist.
+	// not accumulate identical relations.
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO memory_relations(source_id, target_id, relation, confidence, judgment_status, created_at)
 		 SELECT ?, ?, 'supersedes', 1.0, 'resolved', datetime('now')
@@ -81,6 +83,9 @@ func (s *Store) upsertTopic(ctx context.Context, tx *sql.Tx, in SaveInput) (Save
 		id, id, id, id,
 	); err != nil {
 		return SaveResult{}, fmt.Errorf("save observation: supersede relation %d: %w", id, err)
+	}
+	if err := s.enqueueObservation(ctx, tx, id, "upsert"); err != nil {
+		return SaveResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return SaveResult{}, fmt.Errorf("save observation: commit: %w", err)
