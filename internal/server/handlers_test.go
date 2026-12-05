@@ -246,6 +246,19 @@ func TestPromptAndSessionRoutes(t *testing.T) {
 	serverWantStatus(t, serverRequest(h, "POST", "/sessions", "test-token", ""), 201)
 }
 
+func TestSuggestTopicKeyRoute(t *testing.T) {
+	h := New(testConfig(t), openTestStore(t))
+	got := serverDecodeData[struct {
+		TopicKey string `json:"topic_key"`
+	}](t, serverRequest(h, "GET", "/suggest-topic-key?type=architecture&title=Auth+Model", "test-token", ""))
+	if got.TopicKey != "architecture/auth-model" {
+		t.Fatalf("topic key = %q", got.TopicKey)
+	}
+	serverWantStatus(t, serverRequest(h, "GET", "/suggest-topic-key?type=architecture", "test-token", ""), 400)
+	serverWantStatus(t, serverRequest(h, "GET", "/suggest-topic-key?title=Only", "test-token", ""), 400)
+	serverWantStatus(t, serverRequest(h, "GET", "/suggest-topic-key", "test-token", ""), 400)
+}
+
 func TestRelationsAndDoctorRoutes(t *testing.T) {
 	h := New(testConfig(t), openTestStore(t))
 	for _, title := range []string{"A", "B"} {

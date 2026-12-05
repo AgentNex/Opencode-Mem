@@ -12,6 +12,7 @@ import (
 
 	"github.com/gentleman-programming/opencode-mem/internal/jsonio"
 	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/gentleman-programming/opencode-mem/internal/topic"
 )
 
 // api carries the store every route operates on.
@@ -45,6 +46,7 @@ func registerAPIRoutes(mux *http.ServeMux, st *store.Store) {
 
 	mux.HandleFunc("GET /projects", a.projects)
 	mux.HandleFunc("GET /stats", a.stats)
+	mux.HandleFunc("GET /suggest-topic-key", suggestTopicKey)
 	mux.HandleFunc("POST /relations", a.createRelation)
 	mux.HandleFunc("GET /doctor", a.doctor)
 }
@@ -445,6 +447,20 @@ func (a *api) projects(w http.ResponseWriter, r *http.Request) {
 		items = append(items, projectCountJSON{Project: p.Project, Count: p.Count})
 	}
 	writeData(w, http.StatusOK, jsonio.List{Items: items, Total: len(items), Limit: len(items), Offset: 0})
+}
+
+// suggestTopicKey returns the deterministic topic key for a memory type and
+// title, so clients can pick a stable key before saving.
+func suggestTopicKey(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	typ, title := q.Get("type"), q.Get("title")
+	if typ == "" || title == "" {
+		writeError(w, http.StatusBadRequest, "bad_request", "type and title are required")
+		return
+	}
+	writeData(w, http.StatusOK, struct {
+		TopicKey string `json:"topic_key"`
+	}{TopicKey: topic.SuggestTopicKey(typ, title)})
 }
 
 // --- prompt handlers ---------------------------------------------------------

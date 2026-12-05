@@ -67,25 +67,51 @@ func newServeCmd() *cobra.Command {
 			srv := &http.Server{Handler: server.New(cfg, st)}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			go func() {
-				<-ctx.Done()
-				shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				_ = srv.Shutdown(shutdownCtx)
-			}()
 
 			// --foreground selects attached mode; detached mode is owned by
 			// `opencode-mem daemon`, which launches this command in the background.
 			fmt.Fprintf(cmd.OutOrStdout(), "opencode-mem serve listening on %s\n", info.URL)
-			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				return err
-			}
-			return nil
+			return runServer(ctx, srv, ln, 5*time.Second)
 		}),
 	}
 	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:0", "listen address (loopback only)")
 	cmd.Flags().BoolVar(&foreground, "foreground", false, "run attached to the terminal")
 	return cmd
+}
+
+// runServer serves srv on ln until ctx is cancelled or the server stops on its
+// own. On cancellation it calls Shutdown synchronously and waits for both the
+// shutdown and Serve to finish, so in-flight requests are drained before the
+// caller's deferred cleanup (closing the store) runs.
+func runServer(ctx context.Context, srv *http.Server, ln net.Listener, shutdownTimeout time.Duration) error {
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	select {
+	case err := <-serveErr:
+		return ignoreServerClosed(err)
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	shutdownErr := srv.Shutdown(shutdownCtx)
+
+	// Shutdown closes the listener, so Serve returns ErrServerClosed; wait for
+	// that result so the caller returns only after draining.
+	serveResult := <-serveErr
+	if shutdownErr != nil {
+		return fmt.Errorf("shutdown: %w", shutdownErr)
+	}
+	return ignoreServerClosed(serveResult)
+}
+
+// ignoreServerClosed treats a normal server stop as success.
+func ignoreServerClosed(err error) error {
+	if err == nil || errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 // loopbackAddr rejects any listen address that is not loopback, so the API is
