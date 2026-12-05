@@ -224,8 +224,18 @@ export function httpRouteFor(cmd: string, args: string[], input?: unknown): Http
       return { method: 'GET', path: `/timeline/${item}` };
     case 'projects':
       return { method: 'GET', path: '/projects' };
-    case 'stats':
-      return { method: 'GET', path: '/stats' };
+    case 'stats': {
+      const params = new URLSearchParams();
+      appendQuery(params, input);
+      const query = params.toString();
+      return { method: 'GET', path: `/stats${query ? `?${query}` : ''}` };
+    }
+    case 'suggest-topic-key': {
+      const params = new URLSearchParams();
+      appendQuery(params, input);
+      const query = params.toString();
+      return { method: 'GET', path: `/suggest-topic-key${query ? `?${query}` : ''}` };
+    }
     case 'doctor':
       return { method: 'GET', path: '/doctor' };
     case 'judge':
