@@ -80,6 +80,7 @@ func newRootCmd() *cobra.Command {
 		newJudgeCmd(),
 		newCompareCmd(),
 		newTUICmd(),
+		newExportCmd(),
 	)
 	wrapArgs(cmd)
 	return cmd
