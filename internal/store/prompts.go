@@ -17,14 +17,22 @@ type Prompt struct {
 }
 
 // SavePrompt stores a user prompt, creating its session first if needed, and
-// returns the new prompt id.
+// returns the new prompt id. The insert and its journal entry share a
+// transaction.
 func (s *Store) SavePrompt(ctx context.Context, sessionID, project, content string) (int64, error) {
 	if _, err := s.EnsureSession(ctx, sessionID, project, ""); err != nil {
 		return 0, err
 	}
-	res, err := s.DB.ExecContext(ctx,
-		`INSERT INTO user_prompts(session_id, content, project, created_at) VALUES(?, ?, ?, datetime('now'))`,
-		sessionID, content, project,
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("save prompt: begin: %w", err)
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO user_prompts(session_id, content, project, created_at, sync_id) VALUES(?, ?, ?, datetime('now'), ?)`,
+		sessionID, content, project, NewSyncID(),
 	)
 	if err != nil {
 		return 0, fmt.Errorf("save prompt: %w", err)
@@ -32,6 +40,16 @@ func (s *Store) SavePrompt(ctx context.Context, sessionID, project, content stri
 	id, err := res.LastInsertId()
 	if err != nil {
 		return 0, fmt.Errorf("save prompt: %w", err)
+	}
+	key, payload, err := loadPromptMutation(ctx, tx, id)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.enqueueMutation(ctx, tx, "prompt", key, "upsert", payload); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("save prompt: commit: %w", err)
 	}
 	return id, nil
 }

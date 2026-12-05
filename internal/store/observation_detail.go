@@ -181,6 +181,9 @@ func (s *Store) UpdateObservation(ctx context.Context, id int64, title, content 
 	); err != nil {
 		return ObservationDetail{}, fmt.Errorf("update observation %d: write: %w", id, err)
 	}
+	if err := s.enqueueObservation(ctx, tx, id, "upsert"); err != nil {
+		return ObservationDetail{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return ObservationDetail{}, fmt.Errorf("update observation %d: commit: %w", id, err)
 	}
@@ -189,23 +192,39 @@ func (s *Store) UpdateObservation(ctx context.Context, id int64, title, content 
 
 // DeleteObservation removes an observation. A soft delete stamps deleted_at
 // and keeps the row, its versions and its relations; a hard delete removes the
-// observation and every dependent row in one transaction.
+// observation and every dependent row in one transaction. Both journal a delete
+// mutation and a tombstone in the same transaction as the row change.
 func (s *Store) DeleteObservation(ctx context.Context, id int64, hard bool) error {
-	if !hard {
-		if _, err := s.DB.ExecContext(ctx,
-			`UPDATE observations SET deleted_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, id,
-		); err != nil {
-			return fmt.Errorf("delete observation %d: %w", id, err)
-		}
-		return nil
-	}
-
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("delete observation %d: begin: %w", id, err)
 	}
 	defer tx.Rollback()
 
+	if !hard {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE observations SET deleted_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`, id)
+		if err != nil {
+			return fmt.Errorf("delete observation %d: %w", id, err)
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return fmt.Errorf("delete observation %d: %w", id, err)
+		} else if n > 0 {
+			if err := s.enqueueObservationDelete(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("delete observation %d: commit: %w", id, err)
+		}
+		return nil
+	}
+
+	// Journal the delete before the row disappears: the payload is the row's
+	// last known state.
+	if err := s.enqueueObservationDelete(ctx, tx, id); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM observation_versions WHERE observation_id = ?`, id); err != nil {
 		return fmt.Errorf("delete observation %d: versions: %w", id, err)
 	}
@@ -228,7 +247,14 @@ func (s *Store) SetPinned(ctx context.Context, id int64, pinned bool) error {
 	if pinned {
 		value = 1
 	}
-	res, err := s.DB.ExecContext(ctx,
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set pinned %d: begin: %w", id, err)
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx,
 		`UPDATE observations SET pinned = ? WHERE id = ? AND deleted_at IS NULL`, value, id)
 	if err != nil {
 		return fmt.Errorf("set pinned %d: %w", id, err)
@@ -239,6 +265,12 @@ func (s *Store) SetPinned(ctx context.Context, id int64, pinned bool) error {
 	}
 	if n == 0 {
 		return errObservationNotFound
+	}
+	if err := s.enqueueObservation(ctx, tx, id, "upsert"); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("set pinned %d: commit: %w", id, err)
 	}
 	return nil
 }

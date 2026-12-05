@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     directory TEXT,
     started_at TEXT,
     ended_at TEXT,
-    summary TEXT
+    summary TEXT,
+    sync_id TEXT UNIQUE
 );
 
 CREATE TABLE IF NOT EXISTS observations (
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS observations (
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     deleted_at TEXT,
     review_after TEXT,
-    superseded_by INTEGER
+    superseded_by INTEGER,
+    sync_id TEXT UNIQUE
 );
 
 CREATE TABLE IF NOT EXISTS observation_versions (
@@ -52,7 +54,38 @@ CREATE TABLE IF NOT EXISTS user_prompts (
     session_id TEXT,
     content TEXT,
     project TEXT,
-    created_at TEXT
+    created_at TEXT,
+    sync_id TEXT UNIQUE
+);
+
+-- sync_mutations is the local monotonic journal every write appends to inside
+-- its own transaction. seq orders the stream; acked_at is stamped once a remote
+-- has accepted the mutation. sync_chunks records imported chunks for idempotent
+-- import, and sync_delete_tombstones keeps deletions from travelling as absence.
+CREATE TABLE IF NOT EXISTS sync_mutations (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    op TEXT NOT NULL,
+    payload TEXT,
+    occurred_at TEXT NOT NULL DEFAULT (datetime('now')),
+    acked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sync_chunks (
+    id TEXT PRIMARY KEY,
+    sha256 TEXT,
+    count INTEGER,
+    from_seq INTEGER,
+    to_seq INTEGER,
+    imported_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS sync_delete_tombstones (
+    entity TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    deleted_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (entity, entity_key)
 );
 
 CREATE TABLE IF NOT EXISTS memory_relations (
@@ -72,6 +105,7 @@ CREATE INDEX IF NOT EXISTS idx_observations_created ON observations(created_at);
 CREATE INDEX IF NOT EXISTS idx_observations_topic ON observations(topic_key, project, scope, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_observations_hash ON observations(normalized_hash, project, scope, type, title, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_observations_deleted ON observations(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_sync_mutations_pending ON sync_mutations(acked_at, seq);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS observations_fts USING fts5(
     title,
