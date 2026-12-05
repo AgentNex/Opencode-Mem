@@ -19,6 +19,9 @@ func LoadOrCreateToken(path string) (string, error) {
 	switch {
 	case err == nil:
 		if token := strings.TrimSpace(string(data)); token != "" {
+			if err := tightenTokenMode(path); err != nil {
+				return "", err
+			}
 			return token, nil
 		}
 	case !errors.Is(err, fs.ErrNotExist):
@@ -34,6 +37,22 @@ func LoadOrCreateToken(path string) (string, error) {
 		return "", fmt.Errorf("write token %s: %w", path, err)
 	}
 	return token, nil
+}
+
+// tightenTokenMode makes an existing token file owner-only. A token readable
+// by another user is a leaked bearer token, so broader permissions are
+// corrected in place; narrower ones are left alone.
+func tightenTokenMode(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stat token %s: %w", path, err)
+	}
+	if perm := info.Mode().Perm(); perm&^0o600 != 0 {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return fmt.Errorf("tighten token %s: %w", path, err)
+		}
+	}
+	return nil
 }
 
 // RequireToken rejects every request except /health that does not carry
