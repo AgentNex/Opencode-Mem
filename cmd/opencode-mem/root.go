@@ -80,6 +80,7 @@ func newRootCmd() *cobra.Command {
 		newJudgeCmd(),
 		newCompareCmd(),
 		newServeCmd(),
+		newDaemonCmd(),
 		newTUICmd(),
 		newBackupCmd(),
 		newRestoreCmd(),
