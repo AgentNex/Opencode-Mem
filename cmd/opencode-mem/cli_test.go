@@ -306,6 +306,14 @@ func TestJSONErrorEnvelope(t *testing.T) {
 	if env.OK || env.Error == nil || env.Error.Code != "not_found" || env.Error.Message == "" {
 		t.Fatalf("error envelope = %s", r.out)
 	}
+	dec := json.NewDecoder(strings.NewReader(r.out))
+	var doc any
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("stdout is not JSON: %v", err)
+	}
+	if err := dec.Decode(&doc); err != io.EOF {
+		t.Fatalf("more than one JSON document on stdout: %s", r.out)
+	}
 }
 
 func TestInvalidIDIsUsageError(t *testing.T) {
@@ -314,6 +322,42 @@ func TestInvalidIDIsUsageError(t *testing.T) {
 	var ue usageError
 	if !errors.As(r.err, &ue) {
 		t.Fatalf("want usage error, got %v", r.err)
+	}
+}
+
+func TestJSONEnvelopeForPreRunErrors(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"args validator", []string{"save", "--json", "extra", "--title", "t", "--type", "bugfix", "--content", "c"}},
+		{"unknown flag", []string{"search", "--json", "--bogus"}},
+		{"unknown command", []string{"nope", "--json"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runCLI(t, dir, tc.args...)
+			if r.err == nil {
+				t.Fatal("expected an error")
+			}
+			var ue usageError
+			if !errors.As(r.err, &ue) {
+				t.Fatalf("want usage error, got %v", r.err)
+			}
+			env := decode[struct{}](t, r.out)
+			if env.OK || env.Error == nil || env.Error.Code != "usage" {
+				t.Fatalf("envelope = %s", r.out)
+			}
+			dec := json.NewDecoder(strings.NewReader(r.out))
+			var doc any
+			if err := dec.Decode(&doc); err != nil {
+				t.Fatalf("stdout is not JSON: %v (%s)", err, r.out)
+			}
+			if err := dec.Decode(&doc); err != io.EOF {
+				t.Fatalf("more than one JSON document on stdout: %s", r.out)
+			}
+		})
 	}
 }
 

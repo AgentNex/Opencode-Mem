@@ -54,7 +54,9 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
-		return usageError{err}
+		ue := usageError{err}
+		writePreRunError(c, ue)
+		return ue
 	})
 	cmd.PersistentFlags().StringVar(&dataDir, "data-dir", "", "data directory (overrides OPENCODE_MEM_DATA_DIR)")
 	cmd.PersistentFlags().Bool("json", false, "print the JSON envelope instead of human output")
@@ -78,5 +80,6 @@ func newRootCmd() *cobra.Command {
 		newJudgeCmd(),
 		newCompareCmd(),
 	)
+	wrapArgs(cmd)
 	return cmd
 }

@@ -48,6 +48,50 @@ func emit(cmd *cobra.Command, data any, human func() error) error {
 	return human()
 }
 
+// jsonRequested reports whether the invocation asked for JSON output. Unlike
+// jsonOutput it also looks at the unparsed arguments, so it still answers after
+// a flag-parse error that stopped before --json was consumed.
+func jsonRequested(cmd *cobra.Command) bool {
+	if jsonOutput(cmd) {
+		return true
+	}
+	for _, arg := range cmd.Flags().Args() {
+		if arg == "--json" || arg == "--json=true" {
+			return true
+		}
+	}
+	return false
+}
+
+// writePreRunError emits the JSON error envelope for a failure that happened
+// before RunE (flag parsing, argument validation, pre-run hooks). Those paths
+// have not written anything yet, so this is the only document.
+func writePreRunError(cmd *cobra.Command, err error) {
+	if !jsonRequested(cmd) {
+		return
+	}
+	_ = jsonio.WriteError(cmd.OutOrStdout(), errorCode(err), err.Error())
+}
+
+// wrapArgs decorates every command's argument validator so a validation
+// failure still produces the JSON envelope when --json was requested.
+func wrapArgs(root *cobra.Command) {
+	for _, child := range root.Commands() {
+		wrapArgs(child)
+	}
+	original := root.Args
+	root.Args = func(cmd *cobra.Command, args []string) error {
+		if original == nil {
+			return nil
+		}
+		err := original(cmd, args)
+		if err != nil {
+			writePreRunError(cmd, err)
+		}
+		return err
+	}
+}
+
 // listData builds the page envelope used by every list command.
 func listData(items any, total, limit, offset int) jsonio.List {
 	return jsonio.List{Items: items, Total: total, Limit: limit, Offset: offset}
