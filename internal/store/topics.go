@@ -56,21 +56,29 @@ func (s *Store) upsertTopic(ctx context.Context, tx *sql.Tx, in SaveInput) (Save
 	); err != nil {
 		return SaveResult{}, fmt.Errorf("save observation: archive version %d: %w", id, err)
 	}
+	// Title, type and hash move together with the content so the row stays
+	// internally consistent: the topic row represents the latest revision.
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE observations
-		 SET content = ?, normalized_hash = ?, revision_count = revision_count + 1,
+		 SET title = ?, type = ?, content = ?, normalized_hash = ?, revision_count = revision_count + 1,
 		     last_seen_at = datetime('now'), updated_at = datetime('now')
 		 WHERE id = ?`,
-		in.Content, hash, id,
+		in.Title, in.Type, in.Content, hash, id,
 	); err != nil {
 		return SaveResult{}, fmt.Errorf("save observation: update topic %d: %w", id, err)
 	}
 	// The update happens in place, so the supersede event is recorded as a
-	// self-relation. superseded_by is left alone until sync ids exist.
+	// self-relation. One row per observation is enough: repeated updates must
+	// not accumulate identical relations. superseded_by is left alone until
+	// sync ids exist.
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO memory_relations(source_id, target_id, relation, confidence, judgment_status, created_at)
-		 VALUES(?, ?, 'supersedes', 1.0, 'resolved', datetime('now'))`,
-		id, id,
+		 SELECT ?, ?, 'supersedes', 1.0, 'resolved', datetime('now')
+		 WHERE NOT EXISTS (
+		     SELECT 1 FROM memory_relations
+		     WHERE source_id = ? AND target_id = ? AND relation = 'supersedes'
+		 )`,
+		id, id, id, id,
 	); err != nil {
 		return SaveResult{}, fmt.Errorf("save observation: supersede relation %d: %w", id, err)
 	}
