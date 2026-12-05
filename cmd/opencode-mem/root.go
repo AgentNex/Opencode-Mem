@@ -54,9 +54,33 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
-		return usageError{err}
+		ue := usageError{err}
+		writePreRunError(c, ue)
+		return ue
 	})
 	cmd.PersistentFlags().StringVar(&dataDir, "data-dir", "", "data directory (overrides OPENCODE_MEM_DATA_DIR)")
-	cmd.AddCommand(newTUICmd())
+	cmd.PersistentFlags().Bool("json", false, "print the JSON envelope instead of human output")
+	cmd.AddCommand(
+		newInitCmd(),
+		newSaveCmd(),
+		newSearchCmd(),
+		newContextCmd(),
+		newGetCmd(),
+		newTimelineCmd(),
+		newUpdateCmd(),
+		newDeleteCmd(),
+		newPinCmd(),
+		newUnpinCmd(),
+		newSessionCmd(),
+		newPromptCmd(),
+		newProjectsCmd(),
+		newStatsCmd(),
+		newDoctorCmd(),
+		newSuggestTopicKeyCmd(),
+		newJudgeCmd(),
+		newCompareCmd(),
+		newTUICmd(),
+	)
+	wrapArgs(cmd)
 	return cmd
 }
