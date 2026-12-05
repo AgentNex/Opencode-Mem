@@ -36,6 +36,7 @@ type SearchHit struct {
 	Rank      float64
 	CreatedAt string
 	UpdatedAt string
+	Pinned    bool
 }
 
 const (
@@ -116,7 +117,7 @@ func (s *Store) SearchObservations(ctx context.Context, q SearchQuery) ([]Search
 	query := `SELECT o.id, o.type, o.title, ` + snippetExpr + `, ` +
 		`COALESCE(o.project, ''), o.scope, COALESCE(o.topic_key, ''), ` +
 		stateExpr + `, ` +
-		rankExpr + `, COALESCE(o.created_at, ''), COALESCE(o.updated_at, '')` +
+		rankExpr + `, COALESCE(o.created_at, ''), COALESCE(o.updated_at, ''), o.pinned` +
 		from.String() + whereSQL +
 		` ORDER BY ` + orderSQL + ` LIMIT ? OFFSET ?`
 	rowArgs := append(append([]any{}, args...), limit, offset)
@@ -130,7 +131,7 @@ func (s *Store) SearchObservations(ctx context.Context, q SearchQuery) ([]Search
 	hits := make([]SearchHit, 0, limit)
 	for rows.Next() {
 		var h SearchHit
-		if err := rows.Scan(&h.ID, &h.Type, &h.Title, &h.Snippet, &h.Project, &h.Scope, &h.TopicKey, &h.State, &h.Rank, &h.CreatedAt, &h.UpdatedAt); err != nil {
+		if err := rows.Scan(&h.ID, &h.Type, &h.Title, &h.Snippet, &h.Project, &h.Scope, &h.TopicKey, &h.State, &h.Rank, &h.CreatedAt, &h.UpdatedAt, &h.Pinned); err != nil {
 			return nil, 0, fmt.Errorf("search observations: scan: %w", err)
 		}
 		hits = append(hits, h)
