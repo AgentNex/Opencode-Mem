@@ -5,7 +5,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -22,6 +21,9 @@ const (
 	viewRecent
 	viewDetail
 	viewStats
+	// viewTimeline is not a tab: it is reached from detail with t and returns
+	// there with esc.
+	viewTimeline
 )
 
 // viewOrder is the tab order and each view's label.
@@ -56,15 +58,18 @@ type Model struct {
 	hits   []store.SearchHit
 	cursor int
 
-	detail store.ObservationDetail
-	stats  store.Stats
-	err    error
+	detail        store.ObservationDetail
+	timeline      []store.SearchHit
+	stats         store.Stats
+	pinned        map[int64]bool // pin toggles made in this session
+	confirmDelete bool
+	err           error
 }
 
 // New builds the TUI model, starting on the recent view, and loads its first
 // page of observations.
 func New(st *store.Store, project string) Model {
-	m := Model{store: st, project: project, ctx: context.Background(), view: viewRecent}
+	m := Model{store: st, project: project, ctx: context.Background(), view: viewRecent, pinned: map[int64]bool{}}
 	m.refresh()
 	return m
 }
@@ -119,9 +124,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.view = viewSearch
 		m.focus = true
 	case "esc":
-		if m.view == viewDetail {
+		if m.confirmDelete {
+			m.confirmDelete = false
+			return m, nil
+		}
+		switch m.view {
+		case viewDetail:
 			m.view = m.back
-		} else {
+		case viewTimeline:
+			m.view = viewDetail
+		default:
 			m.query = ""
 		}
 		m.refresh()
@@ -130,8 +142,43 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.query = ""
 		m.refresh()
 	case "t":
-		m.view = viewStats
+		switch m.view {
+		case viewDetail:
+			m.view = viewTimeline
+		case viewTimeline:
+			m.view = viewDetail
+		default:
+			m.view = viewStats
+		}
 		m.refresh()
+	case "p":
+		if m.view == viewDetail && m.detail.ID != 0 {
+			id := m.detail.ID
+			m.pinned[id] = !m.pinned[id]
+			if err := m.store.SetPinned(m.ctx, id, m.pinned[id]); err != nil {
+				m.err = err
+			}
+			m.refresh()
+		}
+	case "d":
+		if m.view == viewDetail && m.detail.ID != 0 {
+			m.confirmDelete = true
+		}
+	case "y":
+		if m.confirmDelete && m.detail.ID != 0 {
+			id := m.detail.ID
+			m.confirmDelete = false
+			if err := m.store.DeleteObservation(m.ctx, id, false); err != nil {
+				m.err = err
+			} else {
+				m.view = m.back
+				m.refresh()
+			}
+		}
+	case "n":
+		if m.confirmDelete {
+			m.confirmDelete = false
+		}
 	case "j", "down":
 		if m.cursor < len(m.hits)-1 {
 			m.cursor++
@@ -150,6 +197,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if (m.view == viewSearch || m.view == viewRecent) && len(m.hits) > 0 {
 			m.back = m.view
 			m.view = viewDetail
+			m.confirmDelete = false
 			m.refresh()
 		}
 	}
@@ -188,6 +236,16 @@ func (m *Model) refresh() {
 			return
 		}
 		m.detail = d
+	case viewTimeline:
+		if m.detail.ID == 0 {
+			return
+		}
+		hits, err := m.store.Timeline(m.ctx, m.detail.ID)
+		if err != nil {
+			m.err = err
+			return
+		}
+		m.timeline = hits
 	case viewStats:
 		st, err := m.store.Stats(m.ctx, m.project)
 		if err != nil {
@@ -217,6 +275,8 @@ func (m Model) View() string {
 	switch m.view {
 	case viewDetail:
 		b.WriteString(m.detailView())
+	case viewTimeline:
+		b.WriteString(m.timelineView())
 	case viewStats:
 		b.WriteString(m.statsView())
 	default:
@@ -231,7 +291,7 @@ func (m Model) View() string {
 func (m Model) tabs() string {
 	parts := make([]string, 0, len(viewOrder))
 	for _, v := range viewOrder {
-		if v.v == m.view {
+		if v.v == m.view || (v.v == viewDetail && m.view == viewTimeline) {
 			parts = append(parts, titleStyle.Render("["+v.name+"]"))
 		} else {
 			parts = append(parts, dimStyle.Render(" "+v.name+" "))
@@ -243,6 +303,15 @@ func (m Model) tabs() string {
 func (m Model) help() string {
 	if m.focus {
 		return "esc: leave search  ctrl+c: quit"
+	}
+	if m.confirmDelete {
+		return "y: delete  n: cancel"
+	}
+	switch m.view {
+	case viewDetail:
+		return "p: pin  t: timeline  d: delete  j/k: move  esc: back  q: quit"
+	case viewTimeline:
+		return "t: toggle timeline  esc: back  q: quit"
 	}
 	return "/: search  r: recent  t: stats  enter: open  j/k: move  esc: back  q: quit"
 }
@@ -275,49 +344,6 @@ func (m Model) listView() string {
 		b.WriteString(marker + line + "\n")
 	}
 	return b.String()
-}
-
-func (m Model) detailView() string {
-	d := m.detail
-	if d.ID == 0 {
-		return dimStyle.Render("nothing selected")
-	}
-	var b strings.Builder
-	b.WriteString(titleStyle.Render(d.Title) + "\n")
-	b.WriteString(dimStyle.Render(fmt.Sprintf("%s  %s  project %s  scope %s", d.Type, d.State, d.Project, d.Scope)) + "\n")
-	b.WriteString(dimStyle.Render("updated "+d.UpdatedAt) + "\n\n")
-	b.WriteString(d.Content)
-	if len(d.Relations) > 0 {
-		b.WriteString("\n\n" + dimStyle.Render("relations") + "\n")
-		for _, r := range d.Relations {
-			b.WriteString(fmt.Sprintf("  %s %d\n", r.Relation, r.TargetID))
-		}
-	}
-	return b.String()
-}
-
-func (m Model) statsView() string {
-	st := m.stats
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("live %d  pinned %d  needs review %d  deleted %d\n", st.Live, st.Pinned, st.NeedsReview, st.Deleted))
-	b.WriteString("\n" + dimStyle.Render("by type") + "\n")
-	for _, typ := range sortedKeys(st.ByType) {
-		b.WriteString(fmt.Sprintf("  %-12s %d\n", typ, st.ByType[typ]))
-	}
-	b.WriteString("\n" + dimStyle.Render("projects") + "\n")
-	for _, p := range st.Projects {
-		b.WriteString(fmt.Sprintf("  %-12s %d\n", p.Project, p.Count))
-	}
-	return b.String()
-}
-
-func sortedKeys(m map[string]int) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }
 
 // Run starts the interactive program in the alternate screen.
