@@ -31,7 +31,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           set -eu
-          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o opencode-mem ./cmd/opencode-mem
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v}" -o opencode-mem ./cmd/opencode-mem
           tar -czf "opencode-mem_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz" opencode-mem
       - uses: actions/upload-artifact@v4
         with:

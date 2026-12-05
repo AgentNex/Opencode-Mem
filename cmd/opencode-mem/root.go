@@ -9,7 +9,7 @@ import (
 
 // version is the CLI version; it can be overridden at build time with
 // -ldflags "-X main.version=...".
-var version = "dev"
+var version = "1.0.0"
 
 // usageError marks an error as a usage error, which main maps to exit code 2.
 type usageError struct{ err error }

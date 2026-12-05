@@ -33,8 +33,9 @@ curl -fsSL https://raw.githubusercontent.com/AgentNex/Opencode-Mem/main/install.
 
 Downloads the latest release for your OS/arch, verifies its SHA-256 against the
 published `checksums.txt`, and installs to `$PREFIX/bin` on Termux (else
-`~/.local/bin`). Set `OPENCODE_MEM_VERSION=v0.1.0` to pin a release, or
-`OPENCODE_MEM_INSTALL_DIR` to choose the destination.
+`~/.local/bin`). Set `OPENCODE_MEM_VERSION=v1.0.0` to pin a release, or
+`OPENCODE_MEM_INSTALL_DIR` to choose the destination. The repository must be
+reachable by `curl` (public, or authenticated for a private copy).
 
 ## Quick start
 
@@ -87,7 +88,8 @@ opencode-mem suggest-topic-key    slug a stable topic key from type + title
 opencode-mem judge / compare      record a relation verdict between memories
 opencode-mem session start|end|summary
 opencode-mem prompt save|search
-opencode-mem backup <path> / restore <path>
+opencode-mem backup [path]        single-file snapshot (--out <file>)
+opencode-mem restore [path]       restore a snapshot (--from <file>)
 opencode-mem export --out <dir>   write manifest.json + chunks/ JSONL
 opencode-mem import --from <dir>  replay an exported snapshot into this store
 opencode-mem remote add|list|remove
