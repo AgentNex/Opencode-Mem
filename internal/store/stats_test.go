@@ -66,9 +66,9 @@ func TestDoctorFlagsOrphanedVersions(t *testing.T) {
 	}
 }
 
-// insertObservation inserts an observation directly (the save API is a later
+// insertStatObservation inserts an observation directly (the save API is a later
 // task) and applies an optional extra column assignment.
-func insertObservation(t *testing.T, s *Store, project, scope, typ, extra string) {
+func insertStatObservation(t *testing.T, s *Store, project, scope, typ, extra string) {
 	t.Helper()
 	res, err := s.DB.Exec(
 		`INSERT INTO observations(session_id, type, title, content, project, scope)
@@ -93,13 +93,13 @@ func insertObservation(t *testing.T, s *Store, project, scope, typ, extra string
 // review-due, personal and global observations across two projects.
 func seedStatsData(t *testing.T, s *Store) {
 	t.Helper()
-	insertObservation(t, s, "alpha", "project", "bugfix", "pinned = 1")                              // 1 live pinned
-	insertObservation(t, s, "alpha", "project", "discovery", "")                                     // 2 live
-	insertObservation(t, s, "alpha", "personal", "decision", "")                                     // 3 live personal
-	insertObservation(t, s, "beta", "global", "pattern", "")                                         // 4 live global
-	insertObservation(t, s, "beta", "project", "pattern", "")                                        // 5 live
-	insertObservation(t, s, "alpha", "project", "bugfix", "deleted_at = datetime('now')")            // 6 deleted
-	insertObservation(t, s, "alpha", "project", "bugfix", "review_after = datetime('now','-1 day')") // 7 live, review due
+	insertStatObservation(t, s, "alpha", "project", "bugfix", "pinned = 1")                              // 1 live pinned
+	insertStatObservation(t, s, "alpha", "project", "discovery", "")                                     // 2 live
+	insertStatObservation(t, s, "alpha", "personal", "decision", "")                                     // 3 live personal
+	insertStatObservation(t, s, "beta", "global", "pattern", "")                                         // 4 live global
+	insertStatObservation(t, s, "beta", "project", "pattern", "")                                        // 5 live
+	insertStatObservation(t, s, "alpha", "project", "bugfix", "deleted_at = datetime('now')")            // 6 deleted
+	insertStatObservation(t, s, "alpha", "project", "bugfix", "review_after = datetime('now','-1 day')") // 7 live, review due
 }
 
 func TestStatsCountsEverythingWhenNoProjectGiven(t *testing.T) {
@@ -190,8 +190,8 @@ func TestStatsNeedsReviewNormalizesTimestampFormats(t *testing.T) {
 	// Same date as now but in RFC3339: the 'T' sorts after the space of the
 	// canonical form, so a plain TEXT comparison would miss these even though
 	// they are in the past.
-	insertObservation(t, s, "alpha", "project", "bugfix", "review_after = '"+today+"T00:00:00Z'")
-	insertObservation(t, s, "alpha", "project", "bugfix", "review_after = '"+today+"T00:00:00+02:00'")
+	insertStatObservation(t, s, "alpha", "project", "bugfix", "review_after = '"+today+"T00:00:00Z'")
+	insertStatObservation(t, s, "alpha", "project", "bugfix", "review_after = '"+today+"T00:00:00+02:00'")
 	st, err := s.Stats(context.Background(), "alpha")
 	if err != nil {
 		t.Fatal(err)
