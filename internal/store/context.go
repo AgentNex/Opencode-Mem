@@ -10,11 +10,12 @@ import (
 const contextDefaultBudget = 20
 
 // Context returns the observations worth putting in front of an agent right
-// now: pinned memories first, then the most recently updated ones, capped at
-// budget rows (20 when budget is not positive). Visibility is the default one:
-// the project's own rows plus global rows, never personal ones; with an empty
-// project only global rows are visible. Each hit carries its review State
-// derived from review_after.
+// now: every pinned memory, then the most recently updated unpinned ones, capped
+// at budget rows (20 when budget is not positive). Pinned rows are never
+// dropped by the budget, even when there are more of them than it allows.
+// Visibility is the default one: the project's own rows plus global rows, never
+// personal ones; with an empty project only global rows are visible. Each hit
+// carries its review State derived from review_after.
 func (s *Store) Context(ctx context.Context, project string, budget int) ([]SearchHit, error) {
 	if budget <= 0 {
 		budget = contextDefaultBudget
@@ -30,16 +31,31 @@ func (s *Store) Context(ctx context.Context, project string, budget int) ([]Sear
 		// globally scoped memories are visible: never another project's rows.
 		where += ` AND scope = 'global'`
 	}
-	args = append(args, budget)
 
+	hits, err := s.contextRows(ctx, where+` AND pinned = 1 ORDER BY updated_at DESC, id DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	if remaining := budget - len(hits); remaining > 0 {
+		unpinned, err := s.contextRows(ctx,
+			where+` AND pinned = 0 ORDER BY updated_at DESC, id DESC LIMIT ?`,
+			append(args, remaining)...)
+		if err != nil {
+			return nil, err
+		}
+		hits = append(hits, unpinned...)
+	}
+	return hits, nil
+}
+
+// contextRows runs one context query over where and scans its hits.
+func (s *Store) contextRows(ctx context.Context, where string, args ...any) ([]SearchHit, error) {
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT id, type, title, substr(content, 1, 160), COALESCE(project, ''), scope,
 		        COALESCE(topic_key, ''), `+stateExpr+`,
 		        COALESCE(created_at, ''), COALESCE(updated_at, ''), pinned
 		 FROM observations
-		 WHERE `+where+`
-		 ORDER BY pinned DESC, updated_at DESC, id DESC
-		 LIMIT ?`, args...)
+		 WHERE `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("context: %w", err)
 	}

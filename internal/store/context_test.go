@@ -42,6 +42,30 @@ func TestContextIncludesPinnedFirstAndHonoursBudget(t *testing.T) {
 	}
 }
 
+// TestContextIncludesEveryPinnedRowBeyondBudget pins that the budget only
+// limits unpinned fill: both pinned rows come back even with budget 1.
+func TestContextIncludesEveryPinnedRowBeyondBudget(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	a, _ := s.SaveObservation(ctx, SaveInput{SessionID: "manual-save-x", Project: "x", Type: "decision", Title: "pinned a", Content: "a", Scope: "project"})
+	b, _ := s.SaveObservation(ctx, SaveInput{SessionID: "manual-save-x", Project: "x", Type: "decision", Title: "pinned b", Content: "b", Scope: "project"})
+	s.SaveObservation(ctx, SaveInput{SessionID: "manual-save-x", Project: "x", Type: "decision", Title: "unpinned", Content: "u", Scope: "project"})
+	s.SetPinned(ctx, a.ID, true)
+	s.SetPinned(ctx, b.ID, true)
+
+	hits, err := s.Context(ctx, "x", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, h := range hits {
+		got[h.Title] = true
+	}
+	if len(hits) != 2 || !got["pinned a"] || !got["pinned b"] {
+		t.Fatalf("hits = %+v, want both pinned rows", hits)
+	}
+}
+
 // TestContextVisibilityIsProjectAndGlobal pins the default visibility: the
 // project's own rows and global rows, never personal rows or another project's.
 func TestContextVisibilityIsProjectAndGlobal(t *testing.T) {
