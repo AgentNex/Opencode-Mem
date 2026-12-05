@@ -105,6 +105,11 @@ function callCli(cmd: string, args: string[], input?: unknown): Promise<Opencode
     let stdout = '';
     let stderr = '';
 
+    // The child can exit before reading stdin (a failing command that prints
+    // its error envelope and quits). The exit code and output already carry
+    // the outcome, so a broken pipe on the write is not an error here.
+    child.stdin.on('error', () => {});
+
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
