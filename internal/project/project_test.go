@@ -1,7 +1,8 @@
 package project
 
 import (
-	"os/exec"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -27,45 +28,142 @@ func TestNormalizeStripsGitSuffixAndSpaces(t *testing.T) {
 	}
 }
 
-func TestResolveUsesGitOrigin(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
+func TestNormalizeTrailingSlash(t *testing.T) {
+	if got := Normalize("https://github.com/AgentNex/Opencode-Mem/"); got != "opencode-mem" {
+		t.Fatalf("got %q", got)
 	}
-	dir := t.TempDir()
-	run(t, dir, "git", "init")
-	run(t, dir, "git", "remote", "add", "origin", "https://github.com/Gentleman-Programming/Opencode-Mem.git")
+}
 
-	got, err := Resolve(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "opencode-mem" {
+func TestResolveUsesHTTPSOrigin(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".git", "config"), `[core]
+	repositoryformatversion = 0
+[remote "origin"]
+	url = https://github.com/AgentNex/Opencode-Mem.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+`)
+	if got := mustResolve(t, dir); got != "opencode-mem" {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestResolveUsesSSHOriginWithoutGitSuffix(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
-	}
 	dir := t.TempDir()
-	run(t, dir, "git", "init")
-	run(t, dir, "git", "remote", "add", "origin", "git@github.com:gentleman-programming/opencode-mem")
-
-	got, err := Resolve(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "opencode-mem" {
+	writeFile(t, filepath.Join(dir, ".git", "config"), `[remote "origin"]
+	url = git@github.com:AgentNex/Opencode-Mem
+`)
+	if got := mustResolve(t, dir); got != "opencode-mem" {
 		t.Fatalf("got %q", got)
 	}
 }
 
-func run(t *testing.T, dir, name string, args ...string) {
+func TestResolveHandlesSectionCaseQuotesAndWhitespace(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".git", "config"), `[REMOTE "origin"]
+   url   =   "https://github.com/AgentNex/Opencode-Mem.git"
+`)
+	if got := mustResolve(t, dir); got != "opencode-mem" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestResolveWalksUpFromSubdirectory(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".git", "config"), `[remote "origin"]
+	url = https://github.com/AgentNex/Opencode-Mem.git
+`)
+	sub := filepath.Join(dir, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustResolve(t, sub); got != "opencode-mem" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestResolveFollowsWorktreeGitdirAndCommonDir(t *testing.T) {
+	main := t.TempDir()
+	writeFile(t, filepath.Join(main, ".git", "config"), `[remote "origin"]
+	url = https://github.com/AgentNex/Opencode-Mem.git
+`)
+	gitDir := filepath.Join(main, ".git", "worktrees", "wt")
+	writeFile(t, filepath.Join(gitDir, "commondir"), "../..\n")
+
+	worktree := t.TempDir()
+	writeFile(t, filepath.Join(worktree, ".git"), "gitdir: "+gitDir+"\n")
+	if got := mustResolve(t, worktree); got != "opencode-mem" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestResolveUsesGitdirConfigWithoutCommonDir(t *testing.T) {
+	// A submodule's .git file points straight at a git dir that holds its
+	// own config; there is no commondir to follow.
+	sub := t.TempDir()
+	gitDir := filepath.Join(sub, "modules", "dep")
+	writeFile(t, filepath.Join(gitDir, "config"), `[remote "origin"]
+	url = git@github.com:AgentNex/Opencode-Mem.git
+`)
+	worktree := t.TempDir()
+	writeFile(t, filepath.Join(worktree, ".git"), "gitdir: "+gitDir+"\n")
+	if got := mustResolve(t, worktree); got != "opencode-mem" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestResolveFallsBackWhenNoOrigin(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".git", "config"), `[core]
+	bare = false
+[remote "upstream"]
+	url = https://github.com/AgentNex/Opencode-Mem.git
+`)
+	if got, want := mustResolve(t, dir), Normalize(filepath.Base(dir)); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestResolveFallsBackWhenConfigUnparseable(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".git", "config"), "this is not git config\n")
+	if got, want := mustResolve(t, dir), Normalize(filepath.Base(dir)); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestResolveFallsBackWhenGitFileUnparseable(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".git"), "not a gitdir pointer\n")
+	if got, want := mustResolve(t, dir), Normalize(filepath.Base(dir)); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestResolveTrailingSlashOrigin(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".git", "config"), `[remote "origin"]
+	url = https://github.com/AgentNex/Opencode-Mem/
+`)
+	if got := mustResolve(t, dir); got != "opencode-mem" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func mustResolve(t *testing.T, dir string) string {
 	t.Helper()
-	cmd := exec.Command(name, args...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	got, err := Resolve(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
