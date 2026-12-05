@@ -47,48 +47,74 @@ type rowQuerier interface {
 }
 
 // mutationObservation is the JSON payload journaled for an observation write.
+// Nullable columns are pointers so a NULL round-trips as JSON null instead of
+// collapsing to an empty string: import gets the whole row, not a lossy copy.
 type mutationObservation struct {
-	SyncID         string `json:"sync_id"`
-	SessionID      string `json:"session_id"`
-	Type           string `json:"type"`
-	Title          string `json:"title"`
-	Content        string `json:"content"`
-	Project        string `json:"project"`
-	Scope          string `json:"scope"`
-	TopicKey       string `json:"topic_key,omitempty"`
-	NormalizedHash string `json:"normalized_hash,omitempty"`
-	RevisionCount  int    `json:"revision_count"`
-	DuplicateCount int    `json:"duplicate_count"`
-	LastSeenAt     string `json:"last_seen_at,omitempty"`
-	Pinned         bool   `json:"pinned"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
-	DeletedAt      string `json:"deleted_at,omitempty"`
+	SyncID         string  `json:"sync_id"`
+	SessionID      string  `json:"session_id"`
+	Type           string  `json:"type"`
+	Title          string  `json:"title"`
+	Content        string  `json:"content"`
+	Project        *string `json:"project"`
+	Scope          string  `json:"scope"`
+	TopicKey       *string `json:"topic_key"`
+	NormalizedHash *string `json:"normalized_hash"`
+	RevisionCount  int     `json:"revision_count"`
+	DuplicateCount int     `json:"duplicate_count"`
+	LastSeenAt     *string `json:"last_seen_at"`
+	Pinned         bool    `json:"pinned"`
+	CreatedAt      string  `json:"created_at"`
+	UpdatedAt      string  `json:"updated_at"`
+	DeletedAt      *string `json:"deleted_at"`
+	ReviewAfter    *string `json:"review_after"`
+	SupersededBy   *int64  `json:"superseded_by"`
+}
+
+// nullString turns a scanned SQL NULL into a JSON null-able pointer.
+func nullString(v sql.NullString) *string {
+	if !v.Valid {
+		return nil
+	}
+	s := v.String
+	return &s
+}
+
+// nullInt64 turns a scanned SQL NULL into a JSON null-able pointer.
+func nullInt64(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	n := v.Int64
+	return &n
 }
 
 // loadObservationMutation reads one observation row through q and returns its
 // sync id and JSON payload.
 func loadObservationMutation(ctx context.Context, q rowQuerier, id int64) (string, []byte, error) {
 	var p mutationObservation
-	var topicKey, hash, lastSeen, deletedAt sql.NullString
+	var project, topicKey, hash, lastSeen, deletedAt, reviewAfter sql.NullString
+	var supersededBy sql.NullInt64
 	var pinned int
 
 	err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(sync_id, ''), session_id, type, title, content, COALESCE(project, ''), scope,
+		`SELECT COALESCE(sync_id, ''), session_id, type, title, content, project, scope,
 		        topic_key, normalized_hash, revision_count, duplicate_count, last_seen_at, pinned,
-		        created_at, updated_at, deleted_at
+		        created_at, updated_at, deleted_at, review_after, superseded_by
 		 FROM observations WHERE id = ?`, id,
-	).Scan(&p.SyncID, &p.SessionID, &p.Type, &p.Title, &p.Content, &p.Project, &p.Scope,
+	).Scan(&p.SyncID, &p.SessionID, &p.Type, &p.Title, &p.Content, &project, &p.Scope,
 		&topicKey, &hash, &p.RevisionCount, &p.DuplicateCount, &lastSeen, &pinned,
-		&p.CreatedAt, &p.UpdatedAt, &deletedAt)
+		&p.CreatedAt, &p.UpdatedAt, &deletedAt, &reviewAfter, &supersededBy)
 	if err != nil {
 		return "", nil, fmt.Errorf("load observation %d for sync: %w", id, err)
 	}
-	p.TopicKey = topicKey.String
-	p.NormalizedHash = hash.String
-	p.LastSeenAt = lastSeen.String
+	p.Project = nullString(project)
+	p.TopicKey = nullString(topicKey)
+	p.NormalizedHash = nullString(hash)
+	p.LastSeenAt = nullString(lastSeen)
 	p.Pinned = pinned != 0
-	p.DeletedAt = deletedAt.String
+	p.DeletedAt = nullString(deletedAt)
+	p.ReviewAfter = nullString(reviewAfter)
+	p.SupersededBy = nullInt64(supersededBy)
 
 	payload, err := json.Marshal(p)
 	if err != nil {
@@ -97,27 +123,33 @@ func loadObservationMutation(ctx context.Context, q rowQuerier, id int64) (strin
 	return p.SyncID, payload, nil
 }
 
-// mutationPrompt is the JSON payload journaled for a prompt write.
+// mutationPrompt is the JSON payload journaled for a prompt write. As with
+// observations, nullable columns stay pointers so NULL and empty differ.
 type mutationPrompt struct {
-	SyncID    string `json:"sync_id"`
-	SessionID string `json:"session_id"`
-	Content   string `json:"content"`
-	Project   string `json:"project"`
-	CreatedAt string `json:"created_at"`
+	SyncID    string  `json:"sync_id"`
+	SessionID *string `json:"session_id"`
+	Content   *string `json:"content"`
+	Project   *string `json:"project"`
+	CreatedAt *string `json:"created_at"`
 }
 
 // loadPromptMutation reads one prompt row through q and returns its sync id and
 // JSON payload.
 func loadPromptMutation(ctx context.Context, q rowQuerier, id int64) (string, []byte, error) {
 	var p mutationPrompt
+	var sessionID, content, project, createdAt sql.NullString
 	err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(sync_id, ''), COALESCE(session_id, ''), COALESCE(content, ''),
-		        COALESCE(project, ''), COALESCE(created_at, '')
+		`SELECT COALESCE(sync_id, ''), session_id, content, project, created_at
 		 FROM user_prompts WHERE id = ?`, id,
-	).Scan(&p.SyncID, &p.SessionID, &p.Content, &p.Project, &p.CreatedAt)
+	).Scan(&p.SyncID, &sessionID, &content, &project, &createdAt)
 	if err != nil {
 		return "", nil, fmt.Errorf("load prompt %d for sync: %w", id, err)
 	}
+	p.SessionID = nullString(sessionID)
+	p.Content = nullString(content)
+	p.Project = nullString(project)
+	p.CreatedAt = nullString(createdAt)
+
 	payload, err := json.Marshal(p)
 	if err != nil {
 		return "", nil, fmt.Errorf("encode prompt %d for sync: %w", id, err)

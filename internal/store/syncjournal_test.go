@@ -169,3 +169,101 @@ func TestNewSyncIDIsUniqueUUID(t *testing.T) {
 		t.Fatalf("not a UUID: %q", a)
 	}
 }
+
+// TestObservationMutationPayloadRoundTripsNullableFields guards the payload
+// contract import relies on: the whole row travels, and NULL stays NULL rather
+// than collapsing to an empty string.
+func TestObservationMutationPayloadRoundTripsNullableFields(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	res, err := s.SaveObservation(ctx, SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "t", Content: "c", Scope: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const reviewAfter = "2026-06-01"
+	const supersededBy = int64(4242)
+	if _, err := s.DB.Exec(
+		`UPDATE observations SET project = NULL, review_after = ?, superseded_by = ? WHERE id = ?`,
+		reviewAfter, supersededBy, res.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// Pin after the edit so the journaled payload reflects the modified row.
+	if err := s.SetPinned(ctx, res.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	ms, err := s.PendingMutations(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) == 0 {
+		t.Fatal("no mutations")
+	}
+	var got struct {
+		Project      *string `json:"project"`
+		ReviewAfter  *string `json:"review_after"`
+		SupersededBy *int64  `json:"superseded_by"`
+	}
+	if err := json.Unmarshal([]byte(ms[len(ms)-1].Payload), &got); err != nil {
+		t.Fatalf("payload is not JSON: %v", err)
+	}
+	if got.Project != nil {
+		t.Fatalf("project = %q, want JSON null", *got.Project)
+	}
+	if got.ReviewAfter == nil || *got.ReviewAfter != reviewAfter {
+		t.Fatalf("review_after = %v, want %q", got.ReviewAfter, reviewAfter)
+	}
+	if got.SupersededBy == nil || *got.SupersededBy != supersededBy {
+		t.Fatalf("superseded_by = %v, want %d", got.SupersededBy, supersededBy)
+	}
+
+	// An empty project must still be distinguishable from a NULL one.
+	if _, err := s.SaveObservation(ctx, SaveInput{SessionID: "manual-save-x", Project: "", Type: "bugfix", Title: "empty project", Content: "c", Scope: "project"}); err != nil {
+		t.Fatal(err)
+	}
+	ms, err = s.PendingMutations(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var empty struct {
+		Project *string `json:"project"`
+	}
+	if err := json.Unmarshal([]byte(ms[len(ms)-1].Payload), &empty); err != nil {
+		t.Fatalf("payload is not JSON: %v", err)
+	}
+	if empty.Project == nil || *empty.Project != "" {
+		t.Fatalf("empty project = %v, want pointer to \"\"", empty.Project)
+	}
+}
+
+// TestPromptMutationPayloadPreservesNull covers the prompt payload's nullable
+// columns directly, since prompts have no update path to re-journal a row.
+func TestPromptMutationPayloadPreservesNull(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	res, err := s.DB.Exec(`INSERT INTO user_prompts(session_id, content, project, created_at) VALUES(NULL, 'legacy', NULL, NULL)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, payload, err := loadPromptMutation(ctx, s.DB, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got mutationPrompt
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SessionID != nil || got.Project != nil || got.CreatedAt != nil {
+		t.Fatalf("NULL columns did not round-trip: %+v", got)
+	}
+	if got.Content == nil || *got.Content != "legacy" {
+		t.Fatalf("content = %v, want %q", got.Content, "legacy")
+	}
+}
