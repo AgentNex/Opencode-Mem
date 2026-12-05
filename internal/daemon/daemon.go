@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -201,14 +202,52 @@ func waitHealthy(cfg config.Config, pid int) (Status, error) {
 // executable returns the opencode-mem binary to re-exec: $OPENCODE_MEM_BIN when set, else
 // the running executable.
 func executable() (string, error) {
-	if bin := os.Getenv("OPENCODE_MEM_BIN"); bin != "" {
+	bin := os.Getenv("OPENCODE_MEM_BIN")
+	if bin == "" {
+		path, err := os.Executable()
+		if err != nil {
+			return "", fmt.Errorf("locate opencode-mem binary: %w", err)
+		}
+		bin = path
+	}
+	return resolveBinary(bin)
+}
+
+// resolveBinary returns an absolute path to bin. A bare name is resolved by
+// scanning $PATH with os.Stat rather than exec.LookPath: on GOOS=linux
+// LookPath probes with faccessat2, which Android's seccomp filter kills with
+// SIGSYS before the lookup can fail gracefully.
+func resolveBinary(bin string) (string, error) {
+	if bin == "" {
+		return "", errors.New("empty opencode-mem binary path")
+	}
+	if filepath.IsAbs(bin) {
 		return bin, nil
 	}
-	bin, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("locate opencode-mem binary: %w", err)
+	if strings.ContainsRune(bin, filepath.Separator) {
+		// A relative path with a separator is resolved against the working
+		// directory by exec, never through PATH.
+		abs, err := filepath.Abs(bin)
+		if err != nil {
+			return "", fmt.Errorf("resolve opencode-mem binary %q: %w", bin, err)
+		}
+		return abs, nil
 	}
-	return bin, nil
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			dir = "."
+		}
+		candidate := filepath.Join(dir, bin)
+		fi, err := os.Stat(candidate)
+		if err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
+			continue
+		}
+		if abs, err := filepath.Abs(candidate); err == nil {
+			return abs, nil
+		}
+		return candidate, nil
+	}
+	return "", fmt.Errorf("opencode-mem binary %q not found in PATH", bin)
 }
 
 // childEnv returns the current environment with OPENCODE_MEM_DATA_DIR replaced by
