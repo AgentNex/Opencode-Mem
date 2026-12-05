@@ -299,13 +299,13 @@ test('mem_session_end and mem_session_summary forward the session id', async () 
   assert.deepEqual(await echoedArgs('mem_session_end', { session_id: 's1' }), [
     'session',
     'end',
-    '--session-id',
+    '--session',
     's1',
     '--json',
   ]);
   assert.deepEqual(
     await echoedArgs('mem_session_summary', { session_id: 's1', summary: 'wrapped up auth' }),
-    ['session', 'summary', '--session-id', 's1', '--summary', 'wrapped up auth', '--json'],
+    ['session', 'summary', '--session', 's1', '--summary', 'wrapped up auth', '--json'],
   );
 });
 

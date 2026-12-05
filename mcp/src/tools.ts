@@ -212,7 +212,7 @@ export function registerTools(server: McpServer): void {
         session_id: z.string().min(1).describe('Session id returned by mem_session_start'),
       }),
     },
-    async ({ session_id }) => run('session', ['end'], { session_id }),
+    async ({ session_id }) => run('session', ['end'], { session: session_id }),
   );
 
   server.registerTool(
@@ -224,7 +224,7 @@ export function registerTools(server: McpServer): void {
         summary: z.string().min(1).describe('What happened, what is done and what comes next'),
       }),
     },
-    async ({ session_id, summary }) => run('session', ['summary'], { session_id, summary }),
+    async ({ session_id, summary }) => run('session', ['summary'], { session: session_id, summary }),
   );
 
   server.registerTool(
