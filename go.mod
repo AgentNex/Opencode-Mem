@@ -1,4 +1,4 @@
-module github.com/gentleman-programming/opencode-mem
+module github.com/agentnex/opencode-mem
 
 go 1.27.4
 

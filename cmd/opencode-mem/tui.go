@@ -5,10 +5,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
-	"github.com/gentleman-programming/opencode-mem/internal/project"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
-	"github.com/gentleman-programming/opencode-mem/internal/tui"
+	"github.com/agentnex/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/project"
+	"github.com/agentnex/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/tui"
 )
 
 // newTUICmd builds the `opencode-mem tui` command: an interactive browser over the

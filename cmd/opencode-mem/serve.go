@@ -15,9 +15,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
-	"github.com/gentleman-programming/opencode-mem/internal/server"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/server"
+	"github.com/agentnex/opencode-mem/internal/store"
 )
 
 // serverInfo is the discovery file written to $DATA_DIR/server.json so the

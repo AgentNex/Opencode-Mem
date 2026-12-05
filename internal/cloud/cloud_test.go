@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/store"
 )
 
 // cloudOpenTestStore opens a throwaway store backed by a temp directory.

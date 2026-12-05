@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { McpServer } from '@modelcontextprotocol/server';
 
-import { callOpencode-Mem } from '../src/opencode-mem.ts';
+import { callOpencodeMem } from '../src/opencode-mem.ts';
 import { server } from '../src/index.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,7 +39,7 @@ async function withEnv<T>(
 
 test('maps a non-zero exit to ok:false', async () => {
   await withEnv({ OPENCODE_MEM_BIN: fixture('fail.sh'), OPENCODE_MEM_URL: undefined }, async () => {
-    const r = await callOpencode-Mem('search', ['x']);
+    const r = await callOpencodeMem('search', ['x']);
     assert.equal(r.ok, false);
     assert.equal(r.error?.code, 'not_found');
     assert.equal(r.error?.message, 'nope');
@@ -48,7 +48,7 @@ test('maps a non-zero exit to ok:false', async () => {
 
 test('appends --json and forwards input as flags', async () => {
   await withEnv({ OPENCODE_MEM_BIN: fixture('echo.sh'), OPENCODE_MEM_URL: undefined }, async () => {
-    const r = await callOpencode-Mem('search', ['hello'], {
+    const r = await callOpencodeMem('search', ['hello'], {
       project: 'opencode-mem',
       limit: 5,
       pinned: true,
@@ -70,7 +70,7 @@ test('appends --json and forwards input as flags', async () => {
 
 test('reports invalid output from a successful exit as ok:false', async () => {
   await withEnv({ OPENCODE_MEM_BIN: fixture('garbage.sh'), OPENCODE_MEM_URL: undefined }, async () => {
-    const r = await callOpencode-Mem('stats', []);
+    const r = await callOpencodeMem('stats', []);
     assert.equal(r.ok, false);
     assert.equal(r.error?.code, 'invalid_output');
   });
@@ -93,7 +93,7 @@ test('uses the HTTP API with a bearer token when OPENCODE_MEM_URL is set', async
         OPENCODE_MEM_BIN: fixture('fail.sh'),
       },
       async () => {
-        const r = await callOpencode-Mem('search', ['T'], { project: 'x' });
+        const r = await callOpencodeMem('search', ['T'], { project: 'x' });
         assert.equal(r.ok, true);
       },
     );
@@ -117,7 +117,7 @@ test('session end builds the HTTP path from the session input', async () => {
     await withEnv(
       { OPENCODE_MEM_URL: `http://127.0.0.1:${port}`, OPENCODE_MEM_TOKEN: 'secret' },
       async () => {
-        const r = await callOpencode-Mem('session', ['end'], { session: 's1' });
+        const r = await callOpencodeMem('session', ['end'], { session: 's1' });
         assert.equal(r.ok, true);
       },
     );

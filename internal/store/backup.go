@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/config"
 )
 
 // PreRestoreSnapshotName is the file name of the safety snapshot Restore

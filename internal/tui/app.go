@@ -10,7 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/store"
 )
 
 // view is the screen currently shown.

@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gentleman-programming/opencode-mem/internal/cloud"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
-	opencode-memsync "github.com/gentleman-programming/opencode-mem/internal/sync"
+	"github.com/agentnex/opencode-mem/internal/cloud"
+	"github.com/agentnex/opencode-mem/internal/store"
+	memsync "github.com/agentnex/opencode-mem/internal/sync"
 )
 
 // newExportCmd writes the chunked JSONL snapshot that sync and git-backed
@@ -96,7 +96,7 @@ func newSyncCmd() *cobra.Command {
 			"Push uploads this store's pending journal to one remote.\n\n"+
 				"A push acknowledges mutations for the whole store, so it has a single target:\n"+
 				"when more than one remote is configured, --remote <name> is required.",
-			"pushed", opencode-memsync.Push,
+			"pushed", memsync.Push,
 		),
 		newSyncTransferCmd(
 			"pull",
@@ -104,7 +104,7 @@ func newSyncCmd() *cobra.Command {
 			"Pull imports the journal of one remote since the last pull from it.\n\n"+
 				"Each remote keeps its own pull cursor, but with more than one configured\n"+
 				"--remote <name> selects which one to read.",
-			"pulled", opencode-memsync.Pull,
+			"pulled", memsync.Pull,
 		),
 		newSyncStatusCmd(),
 	)

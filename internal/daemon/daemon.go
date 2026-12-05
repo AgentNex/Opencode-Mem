@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/config"
 )
 
 const (

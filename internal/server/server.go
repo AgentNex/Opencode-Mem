@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/store"
 )
 
 // Version is the server version reported by /health. It can be overridden at

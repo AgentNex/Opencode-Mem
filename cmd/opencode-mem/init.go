@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/store"
 )
 
 // initData describes the paths init created.

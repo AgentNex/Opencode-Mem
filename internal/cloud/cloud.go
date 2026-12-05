@@ -21,8 +21,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/gentleman-programming/opencode-mem/internal/server"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/server"
+	"github.com/agentnex/opencode-mem/internal/store"
 )
 
 // Remote is one named sync server: where it lives and the bearer token that

@@ -1,16 +1,16 @@
 import { spawn } from 'node:child_process';
 
 /** Error payload from the CLI/HTTP JSON envelope. */
-export interface Opencode-MemError {
+export interface OpencodeMemError {
   code: string;
   message: string;
 }
 
 /** Parsed `{ok,data}` / `{ok,error}` envelope returned by the bridge. */
-export interface Opencode-MemResult {
+export interface OpencodeMemResult {
   ok: boolean;
   data?: unknown;
-  error?: Opencode-MemError;
+  error?: OpencodeMemError;
 }
 
 const DEFAULT_BIN = 'opencode-mem';
@@ -24,7 +24,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * envelope, so callers can distinguish "the tool said no" from "the tool
  * printed garbage".
  */
-export function parseEnvelope(text: string): Opencode-MemResult | undefined {
+export function parseEnvelope(text: string): OpencodeMemResult | undefined {
   const trimmed = text.trim();
   if (trimmed === '') return undefined;
 
@@ -96,7 +96,7 @@ export function buildInvocation(
   };
 }
 
-function callCli(cmd: string, args: string[], input?: unknown): Promise<Opencode-MemResult> {
+function callCli(cmd: string, args: string[], input?: unknown): Promise<OpencodeMemResult> {
   const { args: argv, stdin } = buildInvocation(cmd, args, input);
   const bin = process.env.OPENCODE_MEM_BIN || DEFAULT_BIN;
 
@@ -279,7 +279,7 @@ export function httpRouteFor(cmd: string, args: string[], input?: unknown): Http
   }
 }
 
-async function callHttp(cmd: string, args: string[], input?: unknown): Promise<Opencode-MemResult> {
+async function callHttp(cmd: string, args: string[], input?: unknown): Promise<OpencodeMemResult> {
   const base = (process.env.OPENCODE_MEM_URL ?? '').replace(/\/+$/, '');
   const route = httpRouteFor(cmd, args, input);
   if (route === undefined) {
@@ -323,11 +323,11 @@ async function callHttp(cmd: string, args: string[], input?: unknown): Promise<O
  * Calls the Opencode-Mem backend: the CLI via OPENCODE_MEM_BIN (default `opencode-mem`) with
  * `--json`, or the HTTP API when OPENCODE_MEM_URL is set.
  */
-export async function callOpencode-Mem(
+export async function callOpencodeMem(
   cmd: string,
   args: string[],
   input?: unknown,
-): Promise<Opencode-MemResult> {
+): Promise<OpencodeMemResult> {
   if (process.env.OPENCODE_MEM_URL) return callHttp(cmd, args, input);
   return callCli(cmd, args, input);
 }

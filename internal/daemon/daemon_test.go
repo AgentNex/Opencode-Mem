@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/config"
 )
 
 // TestMain builds the real CLI once, because Start re-execs the opencode-mem binary
@@ -25,7 +25,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	bin := filepath.Join(dir, "opencode-mem")
-	cmd := exec.Command("go", "build", "-o", bin, "github.com/gentleman-programming/opencode-mem/cmd/opencode-mem")
+	cmd := exec.Command("go", "build", "-o", bin, "github.com/agentnex/opencode-mem/cmd/opencode-mem")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "build opencode-mem: %v\n%s", err, out)

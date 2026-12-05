@@ -11,10 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
-	"github.com/gentleman-programming/opencode-mem/internal/jsonio"
-	"github.com/gentleman-programming/opencode-mem/internal/project"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/jsonio"
+	"github.com/agentnex/opencode-mem/internal/project"
+	"github.com/agentnex/opencode-mem/internal/store"
 )
 
 // openStore resolves the data directory from the environment and opens the

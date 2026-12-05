@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gentleman-programming/opencode-mem/internal/topic"
+	"github.com/agentnex/opencode-mem/internal/topic"
 )
 
 // topicKeyData is the JSON result of suggest-topic-key.

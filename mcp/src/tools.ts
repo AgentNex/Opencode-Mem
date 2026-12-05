@@ -1,7 +1,7 @@
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
 
-import { callOpencode-Mem } from './opencode-mem.ts';
+import { callOpencodeMem } from './opencode-mem.ts';
 
 const OBSERVATION_TYPES = [
   'bugfix',
@@ -39,7 +39,7 @@ function fail(error: unknown): CallToolResult {
 
 /** Runs a backend command and turns its envelope into an MCP tool result. */
 async function run(cmd: string, args: string[], input?: unknown): Promise<CallToolResult> {
-  const result = await callOpencode-Mem(cmd, args, input);
+  const result = await callOpencodeMem(cmd, args, input);
   if (result.ok) return ok(result.data);
   return fail(result.error);
 }

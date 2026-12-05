@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gentleman-programming/opencode-mem/internal/jsonio"
-	"github.com/gentleman-programming/opencode-mem/internal/project"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
-	"github.com/gentleman-programming/opencode-mem/internal/topic"
+	"github.com/agentnex/opencode-mem/internal/jsonio"
+	"github.com/agentnex/opencode-mem/internal/project"
+	"github.com/agentnex/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/topic"
 )
 
 // api carries the store every route operates on.

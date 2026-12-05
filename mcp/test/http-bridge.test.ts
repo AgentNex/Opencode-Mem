@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { callOpencode-Mem } from '../src/opencode-mem.ts';
+import { callOpencodeMem } from '../src/opencode-mem.ts';
 
 interface RecordedRequest {
   method: string;
@@ -86,7 +86,7 @@ test('uses HTTP when OPENCODE_MEM_URL is set', async () => {
   const srv = await startFakeServer();
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      const r = await callOpencode-Mem('search', ['T'], { project: 'x' });
+      const r = await callOpencodeMem('search', ['T'], { project: 'x' });
       assert.equal(r.ok, true);
     });
     assert.equal(srv.requests[0]?.path, '/observations?q=T&project=x');
@@ -100,7 +100,7 @@ test('omits the bearer header when OPENCODE_MEM_TOKEN is unset', async () => {
   const srv = await startFakeServer();
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: undefined }, async () => {
-      await callOpencode-Mem('projects', []);
+      await callOpencodeMem('projects', []);
     });
     assert.equal(srv.requests[0]?.path, '/projects');
     assert.equal(srv.requests[0]?.auth, undefined);
@@ -113,7 +113,7 @@ test('stats forwards the project as a query parameter', async () => {
   const srv = await startFakeServer();
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      const r = await callOpencode-Mem('stats', [], { project: 'x' });
+      const r = await callOpencodeMem('stats', [], { project: 'x' });
       assert.equal(r.ok, true);
     });
     assert.equal(srv.requests[0]?.path, '/stats?project=x');
@@ -126,7 +126,7 @@ test('stats without a project has no query string', async () => {
   const srv = await startFakeServer();
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      await callOpencode-Mem('stats', [], {});
+      await callOpencodeMem('stats', [], {});
     });
     assert.equal(srv.requests[0]?.path, '/stats');
   } finally {
@@ -138,7 +138,7 @@ test('suggest-topic-key maps to GET /suggest-topic-key with type and title', asy
   const srv = await startFakeServer();
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      const r = await callOpencode-Mem('suggest-topic-key', [], {
+      const r = await callOpencodeMem('suggest-topic-key', [], {
         type: 'decision',
         title: 'Pick a database',
       });
@@ -159,7 +159,7 @@ test('prompt search forwards the query, project and limit', async () => {
   const srv = await startFakeServer();
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      await callOpencode-Mem('prompt', ['search', 'hooks'], { project: 'x', limit: 5 });
+      await callOpencodeMem('prompt', ['search', 'hooks'], { project: 'x', limit: 5 });
     });
     assert.equal(srv.requests[0]?.path, '/prompts?q=hooks&project=x&limit=5');
   } finally {
@@ -171,7 +171,7 @@ test('save posts the input as a JSON body', async () => {
   const srv = await startFakeServer();
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      await callOpencode-Mem('save', [], { title: 'T', type: 'decision', content: 'C' });
+      await callOpencodeMem('save', [], { title: 'T', type: 'decision', content: 'C' });
     });
     const request = srv.requests[0];
     assert.equal(request?.method, 'POST');
@@ -194,7 +194,7 @@ test('returns the backend error envelope unchanged', async () => {
   }));
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      const r = await callOpencode-Mem('get', ['42']);
+      const r = await callOpencodeMem('get', ['42']);
       assert.equal(r.ok, false);
       assert.equal(r.error?.code, 'not_found');
       assert.equal(r.error?.message, 'nope');
@@ -209,7 +209,7 @@ test('maps a non-envelope response to an http_error', async () => {
   const srv = await startFakeServer(() => ({ status: 500, body: 'boom' }));
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      const r = await callOpencode-Mem('projects', []);
+      const r = await callOpencodeMem('projects', []);
       assert.equal(r.ok, false);
       assert.equal(r.error?.code, 'http_error');
       assert.match(r.error?.message ?? '', /HTTP 500/);
@@ -223,7 +223,7 @@ test('rejects a command with no HTTP route without a request', async () => {
   const srv = await startFakeServer();
   try {
     await withEnv({ OPENCODE_MEM_URL: srv.url, OPENCODE_MEM_TOKEN: 't' }, async () => {
-      const r = await callOpencode-Mem('no-such-command', []);
+      const r = await callOpencodeMem('no-such-command', []);
       assert.equal(r.ok, false);
       assert.equal(r.error?.code, 'unsupported_command');
     });

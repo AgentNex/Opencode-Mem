@@ -7,7 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/config"
 	_ "modernc.org/sqlite"
 )
 

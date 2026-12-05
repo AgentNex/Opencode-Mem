@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gentleman-programming/opencode-mem/internal/cloud"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/cloud"
+	"github.com/agentnex/opencode-mem/internal/store"
 )
 
 // SyncStatus is the replication state of one remote.

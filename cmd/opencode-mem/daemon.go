@@ -7,11 +7,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/gentleman-programming/opencode-mem/internal/cloud"
-	"github.com/gentleman-programming/opencode-mem/internal/config"
-	"github.com/gentleman-programming/opencode-mem/internal/daemon"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
-	opencode-memsync "github.com/gentleman-programming/opencode-mem/internal/sync"
+	"github.com/agentnex/opencode-mem/internal/cloud"
+	"github.com/agentnex/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/daemon"
+	"github.com/agentnex/opencode-mem/internal/store"
+	memsync "github.com/agentnex/opencode-mem/internal/sync"
 )
 
 func newDaemonCmd() *cobra.Command {
@@ -108,7 +108,7 @@ func startAutosync(ctx context.Context, st *store.Store, cfg config.Config) {
 	if err != nil || len(remotes) == 0 {
 		return
 	}
-	go opencode-memsync.Auto(ctx, st, remotes)
+	go memsync.Auto(ctx, st, remotes)
 }
 
 // writeDaemonStatus renders a daemon status for humans.

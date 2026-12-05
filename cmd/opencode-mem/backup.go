@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
-	"github.com/gentleman-programming/opencode-mem/internal/store"
+	"github.com/agentnex/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/store"
 	"github.com/spf13/cobra"
 )
 

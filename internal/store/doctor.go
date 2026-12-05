@@ -98,7 +98,7 @@ func (s *Store) ftsQueryable(ctx context.Context, table string) error {
 		return err
 	}
 	if err := s.DB.QueryRowContext(ctx,
-		`SELECT count(*) FROM `+table+` WHERE `+table+` MATCH ?`, "opencode-mem").Scan(&n); err != nil {
+		`SELECT count(*) FROM `+table+` WHERE `+table+` MATCH ?`, "memory").Scan(&n); err != nil {
 		return err
 	}
 	return nil

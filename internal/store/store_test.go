@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gentleman-programming/opencode-mem/internal/config"
+	"github.com/agentnex/opencode-mem/internal/config"
 )
 
 // testConfig returns a Config pointing at a fresh temporary data directory.
