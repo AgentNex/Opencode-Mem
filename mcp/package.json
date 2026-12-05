@@ -11,7 +11,7 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "npm run build && node --test test/*.test.ts"
   },
   "engines": {
     "node": ">=24"

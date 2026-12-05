@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -111,4 +113,60 @@ test('fixtures are executable', () => {
   const out = spawnSync(fixture('fail.sh'), { encoding: 'utf8' });
   assert.equal(out.status, 1);
   assert.match(out.stdout, /"code":"not_found"/);
+});
+
+test('the npm bin starts the server when invoked through a symlink', async () => {
+  const dist = path.join(here, '..', 'dist', 'src', 'index.js');
+  assert.ok(existsSync(dist), `built entry missing: ${dist} (run npm run build)`);
+  assert.equal(
+    readFileSync(dist, 'utf8').split('\n')[0],
+    '#!/usr/bin/env node',
+    'the bin entry needs a node shebang',
+  );
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'opencode-mem-mcp-bin-'));
+  const link = path.join(dir, 'opencode-mem-mcp');
+  symlinkSync(dist, link);
+
+  const child = spawn(process.execPath, [link], { stdio: ['pipe', 'pipe', 'pipe'] });
+  try {
+    const line = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('no MCP response from the bin within 5s')),
+        5000,
+      );
+      let out = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        out += chunk;
+        const newline = out.indexOf('\n');
+        if (newline >= 0) {
+          clearTimeout(timer);
+          resolve(out.slice(0, newline));
+        }
+      });
+      child.on('exit', () => {
+        clearTimeout(timer);
+        reject(new Error(`bin exited without responding; stdout: ${JSON.stringify(out)}`));
+      });
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'test', version: '0' },
+          },
+        })}\n`,
+      );
+    });
+
+    const response = JSON.parse(line) as { result?: { serverInfo?: { name?: string } } };
+    assert.equal(response.result?.serverInfo?.name, 'opencode-mem');
+  } finally {
+    child.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
