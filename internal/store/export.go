@@ -31,6 +31,31 @@ const ExportChunkSize = 500
 // manifestVersion is the on-disk format version of Manifest.
 const manifestVersion = 1
 
+// Export directory layout. Import (import.go) reads chunks only through the
+// manifest, never by listing the directory.
+const (
+	manifestFileName = "manifest.json"
+	chunksDirName    = "chunks"
+)
+
+// chunkPath is where a chunk with the given id lives inside an export dir.
+func chunkPath(dir, id string) string {
+	return filepath.Join(dir, chunksDirName, id+".jsonl.gz")
+}
+
+// readManifest loads the manifest that indexes an export directory.
+func readManifest(dir string) (Manifest, error) {
+	var m Manifest
+	data, err := os.ReadFile(filepath.Join(dir, manifestFileName))
+	if err != nil {
+		return m, fmt.Errorf("read export manifest: %w", err)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return m, fmt.Errorf("decode export manifest: %w", err)
+	}
+	return m, nil
+}
+
 // Manifest describes an export directory: the format version and one entry
 // per chunk file, in journal order.
 type Manifest struct {
@@ -70,7 +95,7 @@ func (s *Store) Export(ctx context.Context, dir string) (Manifest, error) {
 	if err != nil {
 		return manifest, err
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "chunks"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, chunksDirName), 0o755); err != nil {
 		return manifest, fmt.Errorf("create export directory: %w", err)
 	}
 
@@ -87,7 +112,7 @@ func (s *Store) Export(ctx context.Context, dir string) (Manifest, error) {
 	if err != nil {
 		return manifest, fmt.Errorf("encode export manifest: %w", err)
 	}
-	if err := writeFileAtomic(filepath.Join(dir, "manifest.json"), data); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, manifestFileName), data); err != nil {
 		return manifest, err
 	}
 	// The manifest is now the index of record: drop chunk files it no longer
@@ -106,7 +131,7 @@ func pruneExportChunks(dir string, manifest Manifest) error {
 	for _, c := range manifest.Chunks {
 		keep[c.ID+".jsonl.gz"] = true
 	}
-	entries, err := os.ReadDir(filepath.Join(dir, "chunks"))
+	entries, err := os.ReadDir(filepath.Join(dir, chunksDirName))
 	if err != nil {
 		return fmt.Errorf("prune export chunks: %w", err)
 	}
@@ -115,7 +140,7 @@ func pruneExportChunks(dir string, manifest Manifest) error {
 		if e.IsDir() || !strings.HasSuffix(name, ".jsonl.gz") || keep[name] {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, "chunks", name)); err != nil {
+		if err := os.Remove(filepath.Join(dir, chunksDirName, name)); err != nil {
 			return fmt.Errorf("prune export chunk %s: %w", name, err)
 		}
 	}
@@ -165,7 +190,7 @@ func (s *Store) exportChunk(dir string, mutations []Mutation) (ChunkMeta, error)
 		return ChunkMeta{}, fmt.Errorf("compress export chunk %s: %w", meta.ID, err)
 	}
 
-	path := filepath.Join(dir, "chunks", meta.ID+".jsonl.gz")
+	path := chunkPath(dir, meta.ID)
 	if err := writeFileAtomic(path, compressed.Bytes()); err != nil {
 		return ChunkMeta{}, err
 	}
