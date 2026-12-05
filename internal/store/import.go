@@ -18,12 +18,17 @@ package store
 import (
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 // ImportResult reports what one Import call did. ChunksSkipped counts chunks
@@ -53,6 +58,9 @@ func (s *Store) Import(ctx context.Context, dir string) (ImportResult, error) {
 	}
 
 	for _, meta := range manifest.Chunks {
+		if err := importValidateChunkID(meta.ID); err != nil {
+			return total, err
+		}
 		applied, delta, err := s.importChunk(ctx, dir, meta)
 		if err != nil {
 			return total, err
@@ -89,35 +97,14 @@ func (s *Store) importChunk(ctx context.Context, dir string, meta ChunkMeta) (bo
 		return false, delta, fmt.Errorf("import chunk %s: check applied: %w", meta.ID, err)
 	}
 
-	f, err := os.Open(chunkPath(dir, meta.ID))
+	entries, err := importReadChunk(dir, meta)
 	if err != nil {
-		return false, delta, fmt.Errorf("import chunk %s: %w", meta.ID, err)
+		return false, delta, err
 	}
-	defer f.Close()
-	zr, err := gzip.NewReader(f)
-	if err != nil {
-		return false, delta, fmt.Errorf("import chunk %s: decompress: %w", meta.ID, err)
-	}
-	defer zr.Close()
-
-	dec := json.NewDecoder(zr)
-	entries := 0
-	for {
-		var entry ExportEntry
-		err := dec.Decode(&entry)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return false, delta, fmt.Errorf("import chunk %s: decode entry %d: %w", meta.ID, entries+1, err)
-		}
-		entries++
+	for _, entry := range entries {
 		if err := s.importEntry(ctx, tx, entry, &delta); err != nil {
 			return false, delta, fmt.Errorf("import chunk %s: %w", meta.ID, err)
 		}
-	}
-	if entries != meta.Count {
-		return false, delta, fmt.Errorf("import chunk %s: decoded %d entries, manifest says %d", meta.ID, entries, meta.Count)
 	}
 
 	// Recording the chunk id makes the import idempotent; from_seq/to_seq keep
@@ -134,7 +121,75 @@ func (s *Store) importChunk(ctx context.Context, dir string, meta ChunkMeta) (bo
 	return true, delta, nil
 }
 
-// importEntry dispatches one journal entry to its entity handler.
+// importChunkIDPattern is the shape Export gives chunk ids: a lowercase hex
+// prefix of the chunk's sha256.
+var importChunkIDPattern = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
+
+// importValidateChunkID rejects a manifest id that could escape the export
+// directory or name an unexpected file. The id is used to build a path, so it
+// must be a bare file name, never a path.
+func importValidateChunkID(id string) error {
+	if id == "" {
+		return fmt.Errorf("import: manifest chunk id is empty")
+	}
+	if strings.ContainsAny(id, `/\`) || filepath.Base(id) != id {
+		return fmt.Errorf("import: invalid chunk id %q: must be a bare file name", id)
+	}
+	if !importChunkIDPattern.MatchString(id) {
+		return fmt.Errorf("import: invalid chunk id %q: want 12-64 lowercase hex characters", id)
+	}
+	return nil
+}
+
+// importReadChunk opens exactly the file the manifest names (its id has already
+// been validated), verifies the manifest's sha256 over the plain JSONL and
+// returns the decoded entries. Nothing is applied if the bytes do not match.
+func importReadChunk(dir string, meta ChunkMeta) ([]ExportEntry, error) {
+	f, err := os.Open(chunkPath(dir, meta.ID))
+	if err != nil {
+		return nil, fmt.Errorf("import chunk %s: %w", meta.ID, err)
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, fmt.Errorf("import chunk %s: decompress: %w", meta.ID, err)
+	}
+	defer zr.Close()
+
+	hasher := sha256.New()
+	tee := io.TeeReader(zr, hasher)
+	dec := json.NewDecoder(tee)
+	var entries []ExportEntry
+	for {
+		var entry ExportEntry
+		err := dec.Decode(&entry)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("import chunk %s: decode entry %d: %w", meta.ID, len(entries)+1, err)
+		}
+		entries = append(entries, entry)
+	}
+	// The decoder may stop at the last value with bytes still unread; hash them
+	// so the digest covers the whole chunk.
+	if _, err := io.Copy(io.Discard, tee); err != nil {
+		return nil, fmt.Errorf("import chunk %s: read to end: %w", meta.ID, err)
+	}
+
+	if len(entries) != meta.Count {
+		return nil, fmt.Errorf("import chunk %s: decoded %d entries, manifest says %d", meta.ID, len(entries), meta.Count)
+	}
+	if meta.SHA256 == "" {
+		return nil, fmt.Errorf("import chunk %s: manifest has no sha256", meta.ID)
+	}
+	got := hex.EncodeToString(hasher.Sum(nil))
+	if got != meta.SHA256 {
+		return nil, fmt.Errorf("import chunk %s: sha256 mismatch: manifest says %s, chunk is %s", meta.ID, meta.SHA256, got)
+	}
+	return entries, nil
+}
+
 func (s *Store) importEntry(ctx context.Context, tx *sql.Tx, entry ExportEntry, delta *ImportResult) error {
 	switch entry.Entity {
 	case "observation":
@@ -181,12 +236,12 @@ func (s *Store) importObservationUpsert(ctx context.Context, tx *sql.Tx, entry E
 
 	var id int64
 	var updatedAt, title, content string
-	var revisions, pinned int
+	var pinned int
 	var deletedAt sql.NullString
 	err = tx.QueryRowContext(ctx,
-		`SELECT id, updated_at, title, content, revision_count, pinned, deleted_at
+		`SELECT id, updated_at, title, content, pinned, deleted_at
 		 FROM observations WHERE sync_id = ?`, key,
-	).Scan(&id, &updatedAt, &title, &content, &revisions, &pinned, &deletedAt)
+	).Scan(&id, &updatedAt, &title, &content, &pinned, &deletedAt)
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -224,11 +279,7 @@ func (s *Store) importObservationUpsert(ctx context.Context, tx *sql.Tx, entry E
 
 	if p.UpdatedAt >= updatedAt {
 		// Incoming wins: archive the local copy, then overwrite it.
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO observation_versions(observation_id, title, content, version, created_at)
-			 VALUES(?, ?, ?, ?, ?)`,
-			id, title, content, revisions, updatedAt,
-		); err != nil {
+		if err := importArchiveVersion(ctx, tx, id, title, content, updatedAt); err != nil {
 			return fmt.Errorf("archive local observation %s: %w", key, err)
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -249,11 +300,7 @@ func (s *Store) importObservationUpsert(ctx context.Context, tx *sql.Tx, entry E
 	}
 
 	// Local wins: keep the incoming copy as a version, change nothing.
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO observation_versions(observation_id, title, content, version, created_at)
-		 VALUES(?, ?, ?, ?, ?)`,
-		id, p.Title, p.Content, p.RevisionCount, stamp,
-	); err != nil {
+	if err := importArchiveVersion(ctx, tx, id, p.Title, p.Content, stamp); err != nil {
 		return fmt.Errorf("archive incoming observation %s: %w", key, err)
 	}
 	delta.Conflicts++
@@ -396,6 +443,28 @@ func (s *Store) importPromptDelete(ctx context.Context, tx *sql.Tx, entry Export
 	}
 	stamp := entry.OccurredAt
 	return importRecordTombstone(ctx, tx, "prompt", key, stamp)
+}
+
+// importArchiveVersion stores one losing copy of an observation with a version
+// number that is unique for that observation. It is computed inside the
+// transaction (MAX+1) rather than reused from a payload's revision_count, so
+// repeated conflicts can never collide on (observation_id, version).
+func importArchiveVersion(ctx context.Context, tx *sql.Tx, observationID int64, title, content, createdAt string) error {
+	var version int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(version), 0) + 1 FROM observation_versions WHERE observation_id = ?`,
+		observationID,
+	).Scan(&version); err != nil {
+		return fmt.Errorf("next version for observation %d: %w", observationID, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO observation_versions(observation_id, title, content, version, created_at)
+		 VALUES(?, ?, ?, ?, ?)`,
+		observationID, title, content, version, createdAt,
+	); err != nil {
+		return fmt.Errorf("archive version %d of observation %d: %w", version, observationID, err)
+	}
+	return nil
 }
 
 // importEntityKey prefers the journal's entity key and falls back to the
