@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,9 +29,15 @@ func syncClientOpenTestStore(t *testing.T) *store.Store {
 // the remote that points at it.
 func syncClientServer(t *testing.T, remote *store.Store, token string) cloud.Remote {
 	t.Helper()
+	return syncClientNamedServer(t, remote, token, "origin")
+}
+
+// syncClientNamedServer is syncClientServer with an explicit remote name.
+func syncClientNamedServer(t *testing.T, remote *store.Store, token, name string) cloud.Remote {
+	t.Helper()
 	srv := httptest.NewServer(cloud.Handler(remote, token))
 	t.Cleanup(srv.Close)
-	return cloud.Remote{Name: "origin", URL: srv.URL, Token: token}
+	return cloud.Remote{Name: name, URL: srv.URL, Token: token}
 }
 
 // syncClientSave stores one observation and fails the test on error.
@@ -290,5 +297,56 @@ func TestAutoSyncsThenStops(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("autosync did not stop after cancellation")
+	}
+}
+
+func TestAutoUsesOnlyFirstRemote(t *testing.T) {
+	local, first, second := syncClientOpenTestStore(t), syncClientOpenTestStore(t), syncClientOpenTestStore(t)
+	syncClientSave(t, first, "from-first")
+	syncClientSave(t, second, "from-second")
+	r1 := syncClientNamedServer(t, first, "tok", "first")
+	r2 := syncClientNamedServer(t, second, "tok", "second")
+
+	var log strings.Builder
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		AutoWithOptions(ctx, local, []cloud.Remote{r1, r2}, AutoOptions{
+			Tick:       time.Hour,
+			Debounce:   time.Millisecond,
+			MinBackoff: time.Second,
+			MaxBackoff: time.Minute,
+			Log:        &log,
+		})
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for syncClientObservationCount(t, local) == 0 {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("autosync never pulled from the first remote")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("autosync did not stop after cancellation")
+	}
+
+	var title string
+	if err := local.DB.QueryRow(`SELECT title FROM observations`).Scan(&title); err != nil {
+		t.Fatalf("read title: %v", err)
+	}
+	if title != "from-first" {
+		t.Fatalf("pulled %q, want from-first", title)
+	}
+	if cursor, err := local.PullCursor(context.Background(), "second"); err != nil || cursor != 0 {
+		t.Fatalf("second remote cursor = %d, %v; want 0", cursor, err)
+	}
+	if !strings.Contains(log.String(), `syncing only "first"`) {
+		t.Fatalf("log = %q, want a note that only the first remote is synced", log.String())
 	}
 }

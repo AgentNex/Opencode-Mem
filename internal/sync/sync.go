@@ -379,6 +379,9 @@ type AutoOptions struct {
 	Debounce   time.Duration
 	MinBackoff time.Duration
 	MaxBackoff time.Duration
+	// Log receives one line when autosync has to choose a single remote. It
+	// defaults to os.Stderr.
+	Log io.Writer
 }
 
 // withDefaults fills unset options.
@@ -398,6 +401,9 @@ func (o AutoOptions) withDefaults() AutoOptions {
 	if o.MaxBackoff < o.MinBackoff {
 		o.MaxBackoff = o.MinBackoff
 	}
+	if o.Log == nil {
+		o.Log = os.Stderr
+	}
 	return o
 }
 
@@ -409,21 +415,23 @@ func Auto(ctx context.Context, st *store.Store, remotes []cloud.Remote) {
 // AutoWithOptions syncs every remote until ctx is done. Local writes are
 // debounced so a burst of saves becomes one sync, and a failing remote is
 // retried with exponential backoff while the others keep their cadence.
+//
+// A push acknowledges mutations for the whole store, so only one remote can be
+// a push target. With several remotes configured autosync uses the first one
+// and says so on the log; target another with `opencode-mem sync push --remote`.
 func AutoWithOptions(ctx context.Context, st *store.Store, remotes []cloud.Remote, opts AutoOptions) {
 	if len(remotes) == 0 {
 		return
 	}
 	opts = opts.withDefaults()
-
-	type remoteState struct {
-		failures int
-		next     time.Time
-	}
-	states := make(map[string]*remoteState, len(remotes))
-	for _, r := range remotes {
-		states[remoteKey(r)] = &remoteState{}
+	r := remotes[0]
+	if len(remotes) > 1 {
+		fmt.Fprintf(opts.Log, "autosync: %d remotes configured; syncing only %q (push has one target)\n",
+			len(remotes), r.Name)
 	}
 
+	failures := 0
+	var next time.Time
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -436,25 +444,18 @@ func AutoWithOptions(ctx context.Context, st *store.Store, remotes []cloud.Remot
 		if err := waitQuiet(ctx, st, opts.Debounce); err != nil {
 			return
 		}
-
-		wait := opts.Tick
-		now := time.Now()
-		for _, r := range remotes {
-			rs := states[remoteKey(r)]
-			if now.Before(rs.next) {
-				wait = min(wait, time.Until(rs.next))
-				continue
-			}
-			if err := syncRemote(ctx, st, r); err != nil {
-				rs.failures++
-				rs.next = time.Now().Add(backoffFor(rs.failures, opts.MinBackoff, opts.MaxBackoff))
-			} else {
-				rs.failures = 0
-				rs.next = time.Now().Add(opts.Tick)
-			}
-			wait = min(wait, time.Until(rs.next))
+		if wait := time.Until(next); wait > 0 {
+			timer.Reset(wait)
+			continue
 		}
-		timer.Reset(max(wait, 0))
+		if err := syncRemote(ctx, st, r); err != nil {
+			failures++
+			next = time.Now().Add(backoffFor(failures, opts.MinBackoff, opts.MaxBackoff))
+		} else {
+			failures = 0
+			next = time.Now().Add(opts.Tick)
+		}
+		timer.Reset(max(time.Until(next), 0))
 	}
 }
 

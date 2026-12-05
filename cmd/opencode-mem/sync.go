@@ -90,14 +90,28 @@ func newSyncCmd() *cobra.Command {
 		},
 	}
 	cmd.AddCommand(
-		newSyncTransferCmd("push", "Upload pending changes to a remote", "pushed", opencode-memsync.Push),
-		newSyncTransferCmd("pull", "Import changes from a remote", "pulled", opencode-memsync.Pull),
+		newSyncTransferCmd(
+			"push",
+			"Upload pending changes to a remote",
+			"Push uploads this store's pending journal to one remote.\n\n"+
+				"A push acknowledges mutations for the whole store, so it has a single target:\n"+
+				"when more than one remote is configured, --remote <name> is required.",
+			"pushed", opencode-memsync.Push,
+		),
+		newSyncTransferCmd(
+			"pull",
+			"Import changes from a remote",
+			"Pull imports the journal of one remote since the last pull from it.\n\n"+
+				"Each remote keeps its own pull cursor, but with more than one configured\n"+
+				"--remote <name> selects which one to read.",
+			"pulled", opencode-memsync.Pull,
+		),
 		newSyncStatusCmd(),
 	)
 	return cmd
 }
 
-// maxOneRemote validates the optional remote name both transfer commands take.
+// maxOneRemote validates the optional remote name status takes.
 func maxOneRemote(cmd *cobra.Command, args []string) error {
 	if len(args) > 1 {
 		return usagef("expected at most one remote name")
@@ -114,14 +128,17 @@ func remoteArg(args []string) string {
 }
 
 // newSyncTransferCmd builds a push or pull command: they differ only in the
-// transfer they run and the verb they print.
-func newSyncTransferCmd(use, short, verb string, transfer func(context.Context, *store.Store, cloud.Remote) error) *cobra.Command {
-	return &cobra.Command{
-		Use:   use + " [remote]",
+// transfer they run and the verb they print. --remote names the target; with a
+// single configured remote it can be omitted.
+func newSyncTransferCmd(use, short, long, verb string, transfer func(context.Context, *store.Store, cloud.Remote) error) *cobra.Command {
+	var remote string
+	cmd := &cobra.Command{
+		Use:   use,
 		Short: short,
-		Args:  maxOneRemote,
+		Long:  long,
+		Args:  noArgs,
 		RunE: command(func(cmd *cobra.Command, args []string) error {
-			r, err := resolveRemote(remoteArg(args))
+			r, err := resolveRemote(remote)
 			if err != nil {
 				return err
 			}
@@ -141,6 +158,8 @@ func newSyncTransferCmd(use, short, verb string, transfer func(context.Context, 
 			})
 		}),
 	}
+	cmd.Flags().StringVar(&remote, "remote", "", "remote to use (required when more than one is configured)")
+	return cmd
 }
 
 // syncActionView is the JSON document of a completed push or pull.
@@ -225,7 +244,8 @@ func statusRemoteNames(name string) ([]string, error) {
 }
 
 // resolveRemote picks the remote a transfer addresses: the named one, or the
-// only configured one.
+// only configured one. A push acknowledges mutations globally, so it must have
+// exactly one target.
 func resolveRemote(name string) (cloud.Remote, error) {
 	remotes, _, err := loadRemotes()
 	if err != nil {
@@ -237,7 +257,7 @@ func resolveRemote(name string) (cloud.Remote, error) {
 				return r, nil
 			}
 		}
-		return cloud.Remote{}, fmt.Errorf("no remote named %q", name)
+		return cloud.Remote{}, usagef("no remote named %q", name)
 	}
 	switch len(remotes) {
 	case 0:
@@ -249,7 +269,7 @@ func resolveRemote(name string) (cloud.Remote, error) {
 		for _, r := range remotes {
 			names = append(names, r.Name)
 		}
-		return cloud.Remote{}, fmt.Errorf("multiple remotes configured; name one: %s", strings.Join(names, ", "))
+		return cloud.Remote{}, usagef("multiple remotes configured; choose one with --remote <name> (%s)", strings.Join(names, ", "))
 	}
 }
 
