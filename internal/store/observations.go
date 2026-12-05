@@ -67,9 +67,9 @@ func (s *Store) SaveObservation(ctx context.Context, in SaveInput) (SaveResult, 
 	}
 
 	if in.TopicKey != "" {
-		// Topic upsert path (Task 6): a save with a topic key updates the memory
-		// for that topic in place instead of inserting or deduping.
-		return SaveResult{}, fmt.Errorf("save observation: topic upsert not implemented yet")
+		// A save with a topic key updates the memory for that topic in place
+		// instead of inserting or deduping.
+		return s.upsertTopic(ctx, tx, in)
 	}
 
 	hash := NormalizedHash(in.Type, in.Title, in.Content)
