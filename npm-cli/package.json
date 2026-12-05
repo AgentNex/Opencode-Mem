@@ -1,7 +1,7 @@
 {
   "name": "@agentnex/opencode-mem",
-  "version": "1.0.1",
-  "description": "Termux-native CLI installer for Opencode-Mem, local-first memory for AI coding agents",
+  "version": "1.0.2",
+  "description": "Opencode-Mem for npm: the CLI and the MCP server, local-first memory for AI coding agents",
   "type": "module",
   "license": "MIT",
   "author": "AgentNex",
@@ -16,6 +16,7 @@
   },
   "keywords": [
     "opencode-mem",
+    "mcp",
     "memory",
     "ai-agent",
     "coding-agent",
@@ -23,22 +24,30 @@
     "cli"
   ],
   "bin": {
-    "opencode-mem": "bin/opencode-mem.js"
+    "opencode-mem": "bin/opencode-mem.js",
+    "opencode-mem-mcp": "bin/opencode-mem-mcp.js"
   },
   "files": [
     "bin",
     "lib",
+    "vendor",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "test": "node --test test/*.test.js",
+    "vendor:mcp": "node scripts/vendor-mcp.js",
+    "prepack": "node scripts/vendor-mcp.js",
     "postinstall": "node lib/postinstall.js"
   },
   "publishConfig": {
     "access": "public"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.6.7"
   }
 }

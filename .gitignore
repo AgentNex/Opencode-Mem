@@ -3,3 +3,5 @@ bin/
 mcp/node_modules/
 mcp/dist/
 *.test
+npm-cli/vendor/
+*.tgz

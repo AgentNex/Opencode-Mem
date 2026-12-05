@@ -5,11 +5,13 @@ local-first persistent memory for AI coding agents.
 
 On install it downloads the matching release binary for your platform from GitHub
 Releases, verifies its SHA-256 against the published `checksums.txt`, and exposes it as
-the `opencode-mem` command.
+the `opencode-mem` command. The same package also ships the MCP server as
+`opencode-mem-mcp` (stdio), so one install covers the CLI and the agent tools.
 
 ```sh
 npm install -g @agentnex/opencode-mem
 opencode-mem --version
+opencode-mem-mcp        # MCP server over stdio
 ```
 
 Termux/Android ARM64 gets the `android/arm64` build automatically (a `linux` Go binary
@@ -30,7 +32,8 @@ npm install -g --allow-scripts=@agentnex/opencode-mem @agentnex/opencode-mem
 | `OPENCODE_MEM_CACHE_DIR` | Where the binary is cached (default `~/.cache/opencode-mem`) |
 | `OPENCODE_MEM_SKIP_DOWNLOAD` | Skip the download (then `OPENCODE_MEM_BIN` must be set) |
 
-The MCP server is a separate package: [`opencode-mem-mcp`](https://www.npmjs.com/package/opencode-mem-mcp).
+The MCP server (`opencode-mem-mcp`) uses the same `OPENCODE_MEM_BIN`/`OPENCODE_MEM_URL`/
+`OPENCODE_MEM_TOKEN` variables as before.
 
 ## License
 
