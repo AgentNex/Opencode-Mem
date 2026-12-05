@@ -33,9 +33,12 @@ curl -fsSL https://raw.githubusercontent.com/AgentNex/Opencode-Mem/main/install.
 
 Downloads the latest release for your OS/arch, verifies its SHA-256 against the
 published `checksums.txt`, and installs to `$PREFIX/bin` on Termux (else
-`~/.local/bin`). Set `OPENCODE_MEM_VERSION=v1.0.0` to pin a release, or
-`OPENCODE_MEM_INSTALL_DIR` to choose the destination. The repository must be
-reachable by `curl` (public, or authenticated for a private copy).
+`~/.local/bin`). On Termux the installer detects Android and downloads the
+`android/arm64` build automatically — the right target under Android's seccomp
+filter, where a linux-targeted binary dies on `faccessat2`. Set
+`OPENCODE_MEM_VERSION=v1.0.0` to pin a release, or `OPENCODE_MEM_INSTALL_DIR` to
+choose the destination. The repository must be reachable by `curl` (public, or
+authenticated for a private copy).
 
 ## Quick start
 
