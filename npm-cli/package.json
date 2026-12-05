@@ -1,0 +1,44 @@
+{
+  "name": "@agentnex/opencode-mem",
+  "version": "1.0.1",
+  "description": "Termux-native CLI installer for Opencode-Mem, local-first memory for AI coding agents",
+  "type": "module",
+  "license": "MIT",
+  "author": "AgentNex",
+  "homepage": "https://github.com/AgentNex/Opencode-Mem",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AgentNex/Opencode-Mem.git",
+    "directory": "npm-cli"
+  },
+  "bugs": {
+    "url": "https://github.com/AgentNex/Opencode-Mem/issues"
+  },
+  "keywords": [
+    "opencode-mem",
+    "memory",
+    "ai-agent",
+    "coding-agent",
+    "termux",
+    "cli"
+  ],
+  "bin": {
+    "opencode-mem": "bin/opencode-mem.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "postinstall": "node lib/postinstall.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
