@@ -26,7 +26,12 @@ func Open(cfg config.Config) (*Store, error) {
 		"?_pragma=journal_mode(WAL)" +
 		"&_pragma=busy_timeout(5000)" +
 		"&_pragma=foreign_keys(1)" +
-		"&_pragma=synchronous(NORMAL)"
+		"&_pragma=synchronous(NORMAL)" +
+		// Take the write lock when a transaction begins instead of on its first
+		// write: a deferred transaction that reads and then writes can fail with
+		// SQLITE_BUSY (or race another process into a duplicate) when a second
+		// process holds the write lock.
+		"&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open database %s: %w", cfg.DBPath, err)

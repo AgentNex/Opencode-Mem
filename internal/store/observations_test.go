@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestSaveThenDedupe(t *testing.T) {
@@ -137,5 +138,102 @@ func TestNormalizedHash(t *testing.T) {
 	}
 	if NormalizedHash("bugfix", "t", "c") == NormalizedHash("bugfix", "t", "c2") {
 		t.Fatal("content must change the hash")
+	}
+}
+
+// TestConcurrentSavesAcrossStoresDedupe simulates the CLI and the server (two
+// independent Stores, each with its own connection) saving the same
+// observation at once while a third connection holds the write lock. A
+// deferred transaction would read "no row" in both connections before either
+// writes, so the second save would either fail with SQLITE_BUSY or insert a
+// duplicate; an IMMEDIATE transaction queues the second save behind the first,
+// so it dedupes instead.
+func TestConcurrentSavesAcrossStoresDedupe(t *testing.T) {
+	cfg := testConfig(t)
+	ctx := context.Background()
+	a, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	blocker, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+
+	// Hold the write lock while both saves start.
+	tx, err := blocker.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO sessions(id) VALUES('blocker')`); err != nil {
+		t.Fatal(err)
+	}
+
+	in := SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "race", Content: "c", Scope: "project"}
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, s := range []*Store{a, b} {
+		go func(s *Store) {
+			<-start
+			_, err := s.SaveObservation(ctx, in)
+			errs <- err
+		}(s)
+	}
+	close(start)
+	// Both saves are blocked on the write lock by now; release it.
+	time.Sleep(250 * time.Millisecond)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent save: %v", err)
+		}
+	}
+
+	var rows, duplicates int
+	if err := a.DB.QueryRow(
+		`SELECT count(*), COALESCE(max(duplicate_count), 0) FROM observations WHERE title = 'race' AND deleted_at IS NULL`,
+	).Scan(&rows, &duplicates); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 || duplicates != 2 {
+		t.Fatalf("rows=%d duplicate_count=%d, want 1 row with duplicate_count 2", rows, duplicates)
+	}
+}
+
+// TestSaveTransactionIsImmediate checks the property that removes the
+// check-then-insert race across processes: the transaction SaveObservation
+// opens already holds the write lock, so a second writer queues on BEGIN
+// instead of reading stale data and failing (or duplicating) on the upgrade.
+func TestSaveTransactionIsImmediate(t *testing.T) {
+	s := openTestStore(t)
+	other, err := Open(s.Cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	// Fail immediately instead of waiting, so the check is deterministic.
+	if _, err := other.DB.Exec(`PRAGMA busy_timeout=0`); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := s.DB.Begin() // the same begin SaveObservation uses
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	if _, err := other.DB.Exec(`BEGIN IMMEDIATE`); err == nil {
+		other.DB.Exec(`ROLLBACK`)
+		t.Fatal("a second connection acquired the write lock: the save transaction is deferred, not immediate")
 	}
 }
