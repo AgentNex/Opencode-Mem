@@ -147,6 +147,24 @@ func TestContextDefaultBudget(t *testing.T) {
 	}
 }
 
+// TestContextEmptyProjectSeesOnlyGlobal pins the empty-project behavior: with
+// no project there is no per-project view to show, so a project's own rows are
+// excluded and only global memories come back.
+func TestContextEmptyProjectSeesOnlyGlobal(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	contextTestObservation(t, s, "y", "project", "other project", "")
+	contextTestObservation(t, s, "y", "global", "global", "")
+
+	hits, err := s.Context(ctx, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].Title != "global" {
+		t.Fatalf("hits = %+v, want only the global row", hits)
+	}
+}
+
 // TestContextEmptyStoreReturnsEmptyNonNilSlice keeps callers free of nil checks.
 func TestContextEmptyStoreReturnsEmptyNonNilSlice(t *testing.T) {
 	s := openTestStore(t)

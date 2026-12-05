@@ -115,7 +115,7 @@ func (s *Store) SearchObservations(ctx context.Context, q SearchQuery) ([]Search
 
 	query := `SELECT o.id, o.type, o.title, ` + snippetExpr + `, ` +
 		`COALESCE(o.project, ''), o.scope, COALESCE(o.topic_key, ''), ` +
-		`CASE WHEN o.review_after IS NOT NULL AND o.review_after <= datetime('now') THEN 'needs_review' ELSE 'active' END, ` +
+		stateExpr + `, ` +
 		rankExpr + `, COALESCE(o.created_at, ''), COALESCE(o.updated_at, '')` +
 		from.String() + whereSQL +
 		` ORDER BY ` + orderSQL + ` LIMIT ? OFFSET ?`

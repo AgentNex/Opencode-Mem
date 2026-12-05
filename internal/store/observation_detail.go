@@ -33,10 +33,6 @@ type ObservationDetail struct {
 	DeletedAt *string
 }
 
-// detailStateExpr computes a hit's state from review_after: an observation past its
-// review time is "needs_review", everything else is "active".
-const detailStateExpr = `CASE WHEN review_after IS NOT NULL AND review_after <= datetime('now') THEN 'needs_review' ELSE 'active' END`
-
 // GetObservation returns one live observation with its versions and relations.
 // Soft-deleted rows never resolve.
 func (s *Store) GetObservation(ctx context.Context, id int64) (ObservationDetail, error) {
@@ -44,7 +40,7 @@ func (s *Store) GetObservation(ctx context.Context, id int64) (ObservationDetail
 	var project, topicKey, createdAt, updatedAt, deletedAt sql.NullString
 
 	err := s.DB.QueryRowContext(ctx,
-		`SELECT id, type, title, project, scope, topic_key, created_at, updated_at, deleted_at, `+detailStateExpr+`, content
+		`SELECT id, type, title, project, scope, topic_key, created_at, updated_at, deleted_at, `+stateExpr+`, content
 		 FROM observations WHERE id = ? AND deleted_at IS NULL`, id,
 	).Scan(&d.ID, &d.Type, &d.Title, &project, &d.Scope, &topicKey, &createdAt, &updatedAt, &deletedAt, &d.State, &d.Content)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -121,7 +117,7 @@ func (s *Store) Timeline(ctx context.Context, id int64) ([]SearchHit, error) {
 	}
 
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT id, type, title, project, scope, topic_key, created_at, updated_at, `+detailStateExpr+`, substr(content, 1, 160)
+		`SELECT id, type, title, project, scope, topic_key, created_at, updated_at, `+stateExpr+`, substr(content, 1, 160)
 		 FROM observations WHERE session_id = ? AND deleted_at IS NULL ORDER BY created_at, id`, sessionID.String)
 	if err != nil {
 		return nil, fmt.Errorf("timeline %d: %w", id, err)
