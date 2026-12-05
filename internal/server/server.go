@@ -26,11 +26,7 @@ func New(cfg config.Config, st *store.Store) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", healthHandler(st))
-	// Placeholder until the memory API handlers land; it exists so the auth
-	// layer has an authenticated route to guard.
-	mux.HandleFunc("GET /stats", func(w http.ResponseWriter, r *http.Request) {
-		writeData(w, http.StatusOK, map[string]any{})
-	})
+	registerAPIRoutes(mux, st)
 
 	return RequireToken(mux, token)
 }
