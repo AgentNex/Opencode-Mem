@@ -28,7 +28,7 @@ native addon or a bundler.
 ## Install on Termux
 
 ```sh
-pkg install golang nodejs git
+pkg install golang sqlite nodejs git
 git clone <repo> ~/opencode-mem
 cd ~/opencode-mem
 ./scripts/build-termux.sh
@@ -46,8 +46,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/opencode-mem ./cmd/open
 (cd mcp && npm ci && npm run build)
 ```
 
-You do not need the `sqlite` package to run Opencode-Mem; install it only if you want
-the `sqlite3` shell to inspect `opencode-mem.db` by hand.
+The `sqlite` package is only for the `sqlite3` shell to inspect `opencode-mem.db` by
+hand. The MCP package requires Node >= 24 (see `mcp/package.json` engines).
 
 Put `bin/opencode-mem` on `PATH`, or point `OPENCODE_MEM_BIN` at it from the MCP config:
 
@@ -83,7 +83,7 @@ It contains `opencode-mem.db` (SQLite + FTS5), `token` (HTTP bearer token),
 `remotes.json` (sync remotes, mode `0600`).
 
 The project is resolved from the current directory: the git origin name, else
-the toplevel directory basename. Use `--project` to override it.
+the current directory's basename. Use `--project` to override it.
 
 ## CLI reference
 
@@ -108,8 +108,11 @@ opencode-mem session start|end|summary
 opencode-mem prompt save|search
 opencode-mem backup <path> / restore <path>
 opencode-mem export --out <dir>   write manifest.json + chunks/ JSONL
+opencode-mem import --from <dir>  replay an exported snapshot into this store
 opencode-mem remote add|list|remove
 opencode-mem cloud serve|enroll
+opencode-mem sync push|pull       replicate with a remote (--remote if several)
+opencode-mem sync status [remote] per-remote replication state
 opencode-mem serve                local HTTP API (loopback only)
 opencode-mem daemon start|stop|status
 opencode-mem tui                  interactive browser
@@ -214,9 +217,9 @@ opencode-mem export --out ~/opencode-mem-sync
 ```
 
 Chunks are content-addressed, so the export directory doubles as a git-backed
-backup: only new files appear as diffs. Store-level import is idempotent,
-applies tombstones for deletes, and resolves conflicts last-writer-wins on
-`updated_at`.
+backup: only new files appear as diffs. `opencode-mem import --from <dir>` replays
+one back: store-level import is idempotent, applies tombstones for deletes, and
+resolves conflicts last-writer-wins on `updated_at`.
 
 Remotes live in `$DATA_DIR/remotes.json` (mode `0600`):
 
@@ -241,10 +244,20 @@ idempotency keys), `GET /sync/pull?since=N&limit=M` (bounded pages with
 `head`, `next_cursor`, `has_more`) and public `GET /health`. See
 [docs/CLOUD-SYNC.md](docs/CLOUD-SYNC.md).
 
-**Status note:** this build exposes `export`, `remote` and `cloud`. The
-`opencode-mem import` and `opencode-mem sync push|pull|status` commands are not wired up
-yet, although the store-level import, push/pull protocol and autosync state
-are implemented and tested.
+Replicate through a configured remote:
+
+```sh
+opencode-mem sync push                     # one remote configured
+opencode-mem sync push --remote origin     # choose when several are configured
+opencode-mem sync pull --remote origin
+opencode-mem sync status                   # per-remote state, last error, next retry
+```
+
+A push acknowledges mutations for the whole store, so it has a single target:
+with more than one remote configured, `--remote <name>` is required. The
+daemon's autosync follows the same rule: it syncs only the first configured
+remote and logs that choice. Pull cursors are kept per remote, so another
+remote can still be pulled explicitly.
 
 ## TUI
 
@@ -279,7 +292,7 @@ mcp/  (TypeScript) ──spawn──► opencode-mem (Go CLI) ──► internal
 ## Development
 
 ```sh
-make build     # CGO_ENABLED=0 go build -o bin/opencode-mem ./cmd/opencode-mem
+make build     # CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/opencode-mem ./cmd/opencode-mem
 make test      # CGO_ENABLED=0 go test ./...
 make mcp       # cd mcp && npm ci && npm run build
 make tidy      # CGO_ENABLED=0 go mod tidy
@@ -297,5 +310,3 @@ and the [design](docs/superpowers/specs/2026-12-05-opencode-mem-design.md).
 - The Go MCP fallback (`opencode-mem mcp`): the TypeScript server is the only MCP
   path.
 - Embeddings: search is SQLite FTS5, and relations are judged by the agent.
-- `opencode-mem import` and `opencode-mem sync push|pull|status` CLI commands (see the
-  status note above).
