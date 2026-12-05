@@ -25,11 +25,22 @@ A cgo SQLite binding would therefore not build or run. Opencode-Mem uses
 The MCP server is plain TypeScript compiled with `tsc`, so `npm` never needs a
 native addon or a bundler.
 
-## Install on Termux
+## Install (one line)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AgentNex/Opencode-Mem/main/install.sh | sh
+```
+
+Downloads the latest release for your OS/arch, verifies its SHA-256 against the
+published `checksums.txt`, and installs to `$PREFIX/bin` on Termux (else
+`~/.local/bin`). Set `OPENCODE_MEM_VERSION=v0.1.0` to pin a release, or
+`OPENCODE_MEM_INSTALL_DIR` to choose the destination.
+
+## Install on Termux (from source)
 
 ```sh
 pkg install golang sqlite nodejs git
-git clone <repo> ~/opencode-mem
+git clone https://github.com/AgentNex/Opencode-Mem.git ~/opencode-mem
 cd ~/opencode-mem
 ./scripts/build-termux.sh
 ```
