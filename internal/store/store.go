@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 
@@ -76,11 +77,45 @@ func (s *Store) migrate() error {
 	if _, err := tx.Exec(schemaSQL); err != nil {
 		return fmt.Errorf("apply schema: %w", err)
 	}
+	// schemaSQL creates missing tables, but CREATE TABLE IF NOT EXISTS cannot
+	// add columns to a table a v1 database already has.
+	if version < 2 {
+		if err := migrateToV2(context.Background(), tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion)); err != nil {
 		return fmt.Errorf("stamp schema version: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
+	}
+	return nil
+}
+
+// migrateToV2 finishes a v1 -> v2 upgrade. v2 added the sync_id identity column
+// to the rows that replicate and the sync journal tables (which schemaSQL has
+// already created). A fresh database gets the columns from CREATE TABLE; a real
+// v1 database only has the tables, so each missing column is added here.
+func migrateToV2(ctx context.Context, tx *sql.Tx) error {
+	for _, table := range []string{"sessions", "observations", "user_prompts"} {
+		var n int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM pragma_table_info(?) WHERE name = 'sync_id'`, table,
+		).Scan(&n); err != nil {
+			return fmt.Errorf("migrate %s: inspect columns: %w", table, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN sync_id TEXT`); err != nil {
+			return fmt.Errorf("migrate %s: add sync_id: %w", table, err)
+		}
+		// ALTER TABLE cannot add a UNIQUE column, so the constraint v2's CREATE
+		// TABLE declares is added as a unique index instead.
+		if _, err := tx.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_`+table+`_sync_id ON `+table+`(sync_id)`); err != nil {
+			return fmt.Errorf("migrate %s: index sync_id: %w", table, err)
+		}
 	}
 	return nil
 }
