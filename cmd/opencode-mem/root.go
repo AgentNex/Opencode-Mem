@@ -82,6 +82,7 @@ func newRootCmd() *cobra.Command {
 		newTUICmd(),
 		newBackupCmd(),
 		newRestoreCmd(),
+		newExportCmd(),
 	)
 	wrapArgs(cmd)
 	return cmd
