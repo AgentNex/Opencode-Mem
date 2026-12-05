@@ -142,11 +142,21 @@ type PushResponse struct {
 }
 
 // PullResponse is the data of GET /sync/pull. Mutations are ordered by Seq;
-// Head is the cursor to pass as since on the next pull.
+// Head is the highest journal seq. NextCursor is the cursor to pass as since
+// on the next pull, and HasMore reports whether entries beyond it exist.
 type PullResponse struct {
-	Mutations []ChunkMutation `json:"mutations"`
-	Head      int64           `json:"head"`
+	Mutations  []ChunkMutation `json:"mutations"`
+	Head       int64           `json:"head"`
+	NextCursor int64           `json:"next_cursor"`
+	HasMore    bool            `json:"has_more"`
 }
+
+// Pull page sizes. A pull returns at most maxPullLimit entries so a long-lived
+// relay journal is never loaded into memory in one request.
+const (
+	defaultPullLimit = 500
+	maxPullLimit     = 5000
+)
 
 // maxPushBytes bounds a push body so a hostile client cannot exhaust memory.
 const maxPushBytes = 64 << 20
@@ -298,7 +308,7 @@ func chunkDigest(chunk Chunk) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// pullHandler streams journal entries after since.
+// pullHandler streams a bounded page of journal entries after since.
 func pullHandler(st *store.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var since int64
@@ -310,24 +320,43 @@ func pullHandler(st *store.Store) http.HandlerFunc {
 			}
 			since = n
 		}
+		limit := defaultPullLimit
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n <= 0 {
+				writeError(w, http.StatusBadRequest, "invalid_request", "limit must be a positive integer")
+				return
+			}
+			if n > maxPullLimit {
+				n = maxPullLimit
+			}
+			limit = n
+		}
 
+		// Read one row past the page to learn whether more entries exist,
+		// without counting the whole journal.
 		rows, err := st.DB.QueryContext(r.Context(),
 			`SELECT seq, entity, entity_key, op, COALESCE(payload, ''), occurred_at
-			 FROM sync_mutations WHERE seq > ? ORDER BY seq`, since)
+			 FROM sync_mutations WHERE seq > ? ORDER BY seq LIMIT ?`, since, limit+1)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "could not read the sync journal")
 			return
 		}
 		defer rows.Close()
 
-		resp := PullResponse{Mutations: []ChunkMutation{}}
+		resp := PullResponse{Mutations: []ChunkMutation{}, NextCursor: since}
 		for rows.Next() {
 			var m ChunkMutation
 			if err := rows.Scan(&m.Seq, &m.Entity, &m.EntityKey, &m.Op, &m.Payload, &m.OccurredAt); err != nil {
 				writeError(w, http.StatusInternalServerError, "internal", "could not read the sync journal")
 				return
 			}
+			if len(resp.Mutations) == limit {
+				resp.HasMore = true
+				break
+			}
 			resp.Mutations = append(resp.Mutations, m)
+			resp.NextCursor = m.Seq
 		}
 		if err := rows.Err(); err != nil {
 			writeError(w, http.StatusInternalServerError, "internal", "could not read the sync journal")

@@ -42,14 +42,24 @@ func newCloudCmd() *cobra.Command {
 }
 
 func newCloudServeCmd() *cobra.Command {
-	var addr, dbPath, token string
+	var addr, dbPath, token, tlsCert, tlsKey string
+	var insecureHTTP bool
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Serve a store over HTTP for sync",
 		Long: "Serve a store over HTTP for sync. Every route except /health requires the bearer\n" +
-			"token. The server listens on loopback unless --addr says otherwise.",
+			"token. The server listens on loopback (127.0.0.1) by default.\n\n" +
+			"Exposing it beyond loopback sends the bearer token and all synced memory over the\n" +
+			"network. Use --tls-cert/--tls-key, or put it behind a TLS-terminating proxy and pass\n" +
+			"--insecure-http only for the hop you control.",
 		Args: noArgs,
 		RunE: command(func(cmd *cobra.Command, args []string) error {
+			if (tlsCert == "") != (tlsKey == "") {
+				return usagef("--tls-cert and --tls-key must be given together")
+			}
+			if !cloudAddrIsLoopback(addr) && !insecureHTTP && tlsCert == "" {
+				return usagef("refusing to listen on non-loopback %q without TLS; pass --tls-cert/--tls-key, or --insecure-http behind a TLS proxy", addr)
+			}
 			cfg, err := config.Load()
 			if err != nil {
 				return err
@@ -86,9 +96,16 @@ func newCloudServeCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
+			serve := srv.Serve
+			scheme := "http"
+			if tlsCert != "" {
+				serve = func(ln net.Listener) error { return srv.ServeTLS(ln, tlsCert, tlsKey) }
+				scheme = "https"
+			}
+
 			serveErr := make(chan error, 1)
-			go func() { serveErr <- srv.Serve(ln) }()
-			fmt.Fprintf(cmd.ErrOrStderr(), "opencode-mem cloud listening on http://%s\n", ln.Addr())
+			go func() { serveErr <- serve(ln) }()
+			fmt.Fprintf(cmd.ErrOrStderr(), "opencode-mem cloud listening on %s://%s\n", scheme, ln.Addr())
 
 			select {
 			case err := <-serveErr:
@@ -103,10 +120,27 @@ func newCloudServeCmd() *cobra.Command {
 			}
 		}),
 	}
-	cmd.Flags().StringVar(&addr, "addr", defaultCloudAddr, "listen address (loopback by default)")
+	cmd.Flags().StringVar(&addr, "addr", defaultCloudAddr, "listen address (loopback by default; non-loopback needs TLS or --insecure-http)")
 	cmd.Flags().StringVar(&dbPath, "db", "", "database path (defaults to the configured data directory)")
 	cmd.Flags().StringVar(&token, "token", "", "bearer token (defaults to the stored server token, created if missing)")
+	cmd.Flags().StringVar(&tlsCert, "tls-cert", "", "TLS certificate file (with --tls-key)")
+	cmd.Flags().StringVar(&tlsKey, "tls-key", "", "TLS private key file (with --tls-cert)")
+	cmd.Flags().BoolVar(&insecureHTTP, "insecure-http", false, "allow plain HTTP on a non-loopback address (only behind a TLS proxy)")
 	return cmd
+}
+
+// cloudAddrIsLoopback reports whether addr binds only the loopback interface.
+// An empty host (":8787") binds every interface and is not loopback.
+func cloudAddrIsLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func newCloudEnrollCmd() *cobra.Command {
@@ -174,7 +208,9 @@ func checkHealth(client *http.Client, url string) error {
 // checkToken verifies the bearer token with an authenticated request, since
 // /health does not require one.
 func checkToken(client *http.Client, url, token string) error {
-	req, err := http.NewRequest(http.MethodGet, url+"/sync/pull?since=0", nil)
+	// limit=1 keeps the probe cheap: it only needs to prove the token is
+	// accepted, not to download the relay's history.
+	req, err := http.NewRequest(http.MethodGet, url+"/sync/pull?since=0&limit=1", nil)
 	if err != nil {
 		return err
 	}

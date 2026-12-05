@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -164,6 +165,77 @@ func TestCloudHandlerPushPull(t *testing.T) {
 	}
 }
 
+func TestCloudPullPagesThroughJournal(t *testing.T) {
+	local, remote := cloudOpenTestStore(t), cloudOpenTestStore(t)
+	ctx := context.Background()
+	for _, title := range []string{"one", "two", "three"} {
+		if _, err := local.SaveObservation(ctx, store.SaveInput{
+			SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: title, Content: "c", Scope: "project",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := local.PendingMutations(ctx, 0)
+	if err != nil || len(pending) != 3 {
+		t.Fatalf("pending = %d, %v", len(pending), err)
+	}
+
+	srv := httptest.NewServer(Handler(remote, "tok"))
+	defer srv.Close()
+
+	chunk := Chunk{ID: "chunk-1"}
+	for _, m := range pending {
+		chunk.Mutations = append(chunk.Mutations, ChunkMutation{
+			Entity: m.Entity, EntityKey: m.EntityKey, Op: m.Op, Payload: m.Payload, OccurredAt: m.OccurredAt,
+		})
+	}
+	resp, body := cloudDo(t, http.MethodPost, srv.URL+"/sync/push", "tok", PushRequest{Chunks: []Chunk{chunk}})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("push status = %d, body %s", resp.StatusCode, body)
+	}
+
+	seen := map[int64]bool{}
+	var cursor int64
+	pages := 0
+	for {
+		resp, body := cloudDo(t, http.MethodGet,
+			fmt.Sprintf("%s/sync/pull?since=%d&limit=2", srv.URL, cursor), "tok", nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("pull status = %d, body %s", resp.StatusCode, body)
+		}
+		pulled := cloudData[PullResponse](t, body)
+		pages++
+		if len(pulled.Mutations) > 2 {
+			t.Fatalf("page %d has %d mutations, limit was 2", pages, len(pulled.Mutations))
+		}
+		for _, m := range pulled.Mutations {
+			if seen[m.Seq] {
+				t.Fatalf("seq %d returned twice", m.Seq)
+			}
+			seen[m.Seq] = true
+		}
+		if !pulled.HasMore {
+			if pulled.NextCursor != pulled.Head {
+				t.Fatalf("last page cursor = %d, head = %d", pulled.NextCursor, pulled.Head)
+			}
+			break
+		}
+		if pulled.NextCursor == cursor {
+			t.Fatalf("cursor did not advance past %d", cursor)
+		}
+		cursor = pulled.NextCursor
+		if pages > 5 {
+			t.Fatal("paging did not terminate")
+		}
+	}
+	if pages != 2 {
+		t.Fatalf("pages = %d, want 2", pages)
+	}
+	if len(seen) != 3 {
+		t.Fatalf("saw %d mutations, want 3", len(seen))
+	}
+}
+
 func TestCloudHandlerRequiresToken(t *testing.T) {
 	st := cloudOpenTestStore(t)
 	srv := httptest.NewServer(Handler(st, "tok"))
@@ -195,9 +267,11 @@ func TestCloudHandlerRejectsBadRequests(t *testing.T) {
 	srv := httptest.NewServer(Handler(st, "tok"))
 	defer srv.Close()
 
-	resp, _ := cloudDo(t, http.MethodGet, srv.URL+"/sync/pull?since=nope", "tok", nil)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("bad since = %d, want 400", resp.StatusCode)
+	for _, query := range []string{"since=nope", "since=-1", "limit=0", "limit=nope"} {
+		resp, _ := cloudDo(t, http.MethodGet, srv.URL+"/sync/pull?"+query, "tok", nil)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("pull?%s = %d, want 400", query, resp.StatusCode)
+		}
 	}
 
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/sync/push", bytes.NewReader([]byte("{")))
@@ -205,7 +279,7 @@ func TestCloudHandlerRejectsBadRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer tok")
-	resp, err = http.DefaultClient.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
