@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 )
 
 // SearchQuery is one observation search: free text plus the filters that
@@ -46,8 +45,9 @@ const (
 
 // SearchObservations finds live observations matching q, ranked by relevance.
 // It returns the page of hits and the total number of matches before
-// pagination. Queries of three or more runes go through the trigram FTS index;
-// shorter ones fall back to a substring LIKE. Visibility defaults to the
+// pagination. Queries whose every term is at least three runes go through the
+// trigram FTS index; anything shorter falls back to a substring LIKE.
+// Visibility defaults to the
 // project's own rows plus global ones; personal rows appear only with
 // AllScopes.
 func (s *Store) SearchObservations(ctx context.Context, q SearchQuery) ([]SearchHit, int, error) {
@@ -70,7 +70,7 @@ func (s *Store) SearchObservations(ctx context.Context, q SearchQuery) ([]Search
 
 	from.WriteString(` FROM observations o`)
 
-	useFTS := utf8.RuneCountInString(text) >= 3
+	useFTS := ftsEligible(text)
 	switch {
 	case useFTS:
 		from.WriteString(` JOIN observations_fts ON observations_fts.rowid = o.id`)
