@@ -12,23 +12,6 @@ import (
 // callers can match either the store sentinel or the database error.
 var errObservationNotFound = fmt.Errorf("observation not found: %w", sql.ErrNoRows)
 
-// SearchHit is the shared projection of one observation used by search,
-// context, timeline and observation detail. It is the same shape Task 7
-// produces from FTS queries: the flattened row plus its computed state.
-type SearchHit struct {
-	ID        int64
-	Type      string
-	Title     string
-	Snippet   string
-	Project   string
-	Scope     string
-	TopicKey  string
-	State     string
-	Rank      float64
-	CreatedAt string
-	UpdatedAt string
-}
-
 // Version is one archived revision of an observation, written whenever the
 // observation's title or content is replaced.
 type Version struct {
