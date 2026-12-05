@@ -135,6 +135,33 @@ func TestRequireTokenRejectsBadCredentials(t *testing.T) {
 	}
 }
 
+// TestLoadOrCreateTokenTightensExistingFile pins that an existing token file
+// with broader permissions is chmodded to 0600 while keeping its token.
+func TestLoadOrCreateTokenTightensExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("existing-token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	token, err := LoadOrCreateToken(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "existing-token" {
+		t.Fatalf("token = %q, want the existing one", token)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("token file mode = %o, want 600", perm)
+	}
+}
+
 func TestLoadOrCreateTokenCreatesPrivateStableToken(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "token")
 	token, err := LoadOrCreateToken(path)

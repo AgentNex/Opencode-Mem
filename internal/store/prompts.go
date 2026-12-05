@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 )
 
 // Prompt is a user prompt captured from a session.
@@ -56,9 +55,9 @@ func (s *Store) SavePrompt(ctx context.Context, sessionID, project, content stri
 
 // SearchPrompts returns prompts matching text, newest first. Results are
 // limited to the given project plus global rows (NULL project); an empty
-// project searches everything. Queries of three or more runes use the trigram
-// FTS index, shorter ones fall back to LIKE, and an empty query lists the most
-// recent prompts.
+// project searches everything. Queries whose every term is at least three
+// runes use the trigram FTS index, anything shorter falls back to LIKE, and an
+// empty query lists the most recent prompts.
 func (s *Store) SearchPrompts(ctx context.Context, text, project string, limit int) ([]Prompt, error) {
 	if limit <= 0 {
 		limit = 20
@@ -73,7 +72,7 @@ func (s *Store) SearchPrompts(ctx context.Context, text, project string, limit i
 	switch {
 	case query == "":
 		// No query: list recent prompts.
-	case utf8.RuneCountInString(query) >= 3:
+	case ftsEligible(query):
 		sb.WriteString(` JOIN prompts_fts ON prompts_fts.rowid = p.id WHERE prompts_fts MATCH ?`)
 		args = append(args, ftsMatch(query))
 		hasWhere = true

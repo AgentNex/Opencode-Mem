@@ -397,3 +397,40 @@ func TestInitCreatesDatabase(t *testing.T) {
 		t.Fatalf("database not created: %v", err)
 	}
 }
+
+// TestBackupRestoreJSONEnvelope pins that both commands emit the JSON envelope
+// and accept their path either positionally or by flag.
+func TestBackupRestoreJSONEnvelope(t *testing.T) {
+	dir := t.TempDir()
+	save(t, dir, "kept")
+
+	backupPath := filepath.Join(t.TempDir(), "snapshot.db")
+	env := decode[struct {
+		Database string `json:"database"`
+		Path     string `json:"path"`
+	}](t, runOK(t, dir, "backup", backupPath, "--json"))
+	if env.Data.Path != backupPath || env.Data.Database == "" {
+		t.Fatalf("backup data = %+v", env.Data)
+	}
+
+	flagPath := filepath.Join(t.TempDir(), "snapshot-flag.db")
+	env = decode[struct {
+		Database string `json:"database"`
+		Path     string `json:"path"`
+	}](t, runOK(t, dir, "backup", "--out", flagPath, "--json"))
+	if env.Data.Path != flagPath {
+		t.Fatalf("backup --out data = %+v", env.Data)
+	}
+
+	renv := decode[struct {
+		Database string `json:"database"`
+		From     string `json:"from"`
+		Snapshot string `json:"snapshot"`
+	}](t, runOK(t, dir, "restore", "--from", flagPath, "--json"))
+	if renv.Data.From != flagPath || renv.Data.Snapshot == "" || renv.Data.Database == "" {
+		t.Fatalf("restore data = %+v", renv.Data)
+	}
+
+	// The positional form still restores.
+	runOK(t, dir, "restore", backupPath)
+}

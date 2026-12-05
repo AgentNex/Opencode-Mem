@@ -81,6 +81,23 @@ func TestPostObservationThenSearch(t *testing.T) {
 	}
 }
 
+// TestPostObservationNormalizesProject pins that the HTTP surface stores the
+// same canonical project name the CLI does.
+func TestPostObservationNormalizesProject(t *testing.T) {
+	h := New(testConfig(t), openTestStore(t))
+	w := serverRequest(h, "POST", "/observations", "test-token",
+		`{"title":"T","type":"bugfix","content":"C","project":"MyRepo"}`)
+	serverWantStatus(t, w, 201)
+
+	w = do(h, "GET", "/observations?q=T&project=myrepo", "test-token")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"project":"myrepo"`) {
+		t.Fatalf("search under the normalized name: %s", w.Body)
+	}
+	if strings.Contains(w.Body.String(), "MyRepo") {
+		t.Fatalf("unnormalized project stored: %s", w.Body)
+	}
+}
+
 func TestObservationCRUDPinDelete(t *testing.T) {
 	h := New(testConfig(t), openTestStore(t))
 

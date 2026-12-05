@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"sort"
 	"testing"
 )
 
@@ -17,6 +18,67 @@ func TestSearchFindsSubstringAndTwoCharQuery(t *testing.T) {
 		}
 		if len(hits) != 1 {
 			t.Fatalf("query %q: %d hits", q, len(hits))
+		}
+	}
+}
+
+// TestSearchShortMultiTermFallsBackToLike pins that one short term disables
+// the trigram index for the whole query. With a 3+ rune total the old code
+// used MATCH, where a 2-rune term matched every row (so "go test" returned rows
+// without "go") or nothing (so "go db" found nothing). The LIKE fallback must
+// agree with a plain substring search.
+func TestSearchShortMultiTermFallsBackToLike(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	for _, row := range []struct{ title, content string }{
+		{"go test suite", "runs the go test command"},
+		{"test only", "a test without the short word"},
+		{"go db setup", "go db configuration"},
+		{"db only", "database connection"},
+	} {
+		if _, err := s.SaveObservation(ctx, SaveInput{
+			SessionID: "manual-save-x", Project: "x", Type: "bugfix",
+			Title: row.title, Content: row.content, Scope: "project",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, q := range []string{"go test", "go db"} {
+		got, _, err := s.SearchObservations(ctx, SearchQuery{Text: q, Project: "x", Limit: 10})
+		if err != nil {
+			t.Fatalf("query %q: %v", q, err)
+		}
+		gotIDs := make([]int64, 0, len(got))
+		for _, h := range got {
+			gotIDs = append(gotIDs, h.ID)
+		}
+
+		rows, err := s.DB.Query(
+			`SELECT id FROM observations
+			 WHERE deleted_at IS NULL AND (title LIKE ? ESCAPE '\' OR content LIKE ? ESCAPE '\')
+			 ORDER BY id`, "%"+q+"%", "%"+q+"%")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wantIDs []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			wantIDs = append(wantIDs, id)
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		sort.Slice(gotIDs, func(i, j int) bool { return gotIDs[i] < gotIDs[j] })
+		if fmt.Sprint(gotIDs) != fmt.Sprint(wantIDs) {
+			t.Fatalf("query %q: got ids %v, LIKE finds %v", q, gotIDs, wantIDs)
+		}
+		if len(gotIDs) != 1 {
+			t.Fatalf("query %q: got %d hits, want 1", q, len(gotIDs))
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gentleman-programming/opencode-mem/internal/jsonio"
+	"github.com/gentleman-programming/opencode-mem/internal/project"
 	"github.com/gentleman-programming/opencode-mem/internal/store"
 	"github.com/gentleman-programming/opencode-mem/internal/topic"
 )
@@ -250,9 +251,12 @@ func (a *api) saveObservation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "title, type and content are required")
 		return
 	}
+	// The CLI normalizes the project before saving; the HTTP surface must
+	// store the same canonical name or the two write different projects.
+	projectName := project.Normalize(req.Project)
 	res, err := a.st.SaveObservation(r.Context(), store.SaveInput{
-		SessionID: req.sessionID(req.Project),
-		Project:   req.Project,
+		SessionID: req.sessionID(projectName),
+		Project:   projectName,
 		Type:      req.Type,
 		Title:     req.Title,
 		Content:   req.Content,

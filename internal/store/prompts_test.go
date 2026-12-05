@@ -79,6 +79,34 @@ func TestSearchPromptsShortQueryFallsBackToLike(t *testing.T) {
 	}
 }
 
+// TestSearchPromptsShortMultiTermFallsBackToLike mirrors the observation case:
+// a term shorter than a trigram must send the whole query to LIKE instead of
+// MATCH, where it would match every row or none.
+func TestSearchPromptsShortMultiTermFallsBackToLike(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	for _, content := range []string{
+		"go test suite",
+		"test without the short word",
+		"go db setup",
+		"db only",
+	} {
+		if _, err := s.SavePrompt(ctx, "manual-save-x", "x", content); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for q, want := range map[string]string{"go test": "go test suite", "go db": "go db setup"} {
+		got, err := s.SearchPrompts(ctx, q, "x", 10)
+		if err != nil {
+			t.Fatalf("query %q: %v", q, err)
+		}
+		if len(got) != 1 || got[0].Content != want {
+			t.Fatalf("query %q: got %+v, want only %q", q, got, want)
+		}
+	}
+}
+
 func TestSearchPromptsProjectVisibility(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

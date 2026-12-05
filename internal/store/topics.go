@@ -29,9 +29,9 @@ func (s *Store) upsertTopic(ctx context.Context, tx *sql.Tx, in SaveInput) (Save
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO observations(session_id, type, title, content, project, scope, topic_key, normalized_hash, last_seen_at, created_at, updated_at, sync_id)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), datetime('now'), ?)`,
-			in.SessionID, in.Type, in.Title, in.Content, in.Project, in.Scope, in.TopicKey, hash, NewSyncID(),
+			`INSERT INTO observations(session_id, type, title, content, project, scope, topic_key, normalized_hash, last_seen_at, created_at, updated_at, review_after, sync_id)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), datetime('now'), datetime('now', ?), ?)`,
+			in.SessionID, in.Type, in.Title, in.Content, in.Project, in.Scope, in.TopicKey, hash, reviewAfterArg(in.Type), NewSyncID(),
 		)
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: topic insert: %w", err)
@@ -61,12 +61,15 @@ func (s *Store) upsertTopic(ctx context.Context, tx *sql.Tx, in SaveInput) (Save
 	}
 	// Title, type and hash move together with the content so the row stays
 	// internally consistent: the topic row represents the latest revision.
+	// COALESCE keeps a review_after that was set explicitly (by an import or a
+	// direct write) instead of replacing it with the new revision's default.
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE observations
 		 SET title = ?, type = ?, content = ?, normalized_hash = ?, revision_count = revision_count + 1,
-		     last_seen_at = datetime('now'), updated_at = datetime('now')
+		     last_seen_at = datetime('now'), updated_at = datetime('now'),
+		     review_after = COALESCE(review_after, datetime('now', ?))
 		 WHERE id = ?`,
-		in.Title, in.Type, in.Content, hash, id,
+		in.Title, in.Type, in.Content, hash, reviewAfterArg(in.Type), id,
 	); err != nil {
 		return SaveResult{}, fmt.Errorf("save observation: update topic %d: %w", id, err)
 	}

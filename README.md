@@ -212,9 +212,14 @@ the sync journal between stores. Export writes a content-addressed snapshot:
 ```sh
 opencode-mem export --out ~/opencode-mem-sync
 # manifest.json: {version, chunks:[{id, sha256, count, from_seq, to_seq}]}
-# chunks/<id>.jsonl.gz: sessions, observations, versions, prompts, relations,
-#                       each with a stable sync_id and a monotonic seq
+# chunks/<id>.jsonl.gz: journaled observations and prompts (save, update,
+#                       pin, delete), each with a stable sync_id and a seq
 ```
+
+Only observations and prompts are journaled, so only they replicate. Sessions,
+archived versions and relation verdicts are not sent: a conflict is resolved
+last-writer-wins on `updated_at` and the losing version is archived locally,
+while sessions and relation verdicts stay device-local for now.
 
 Chunks are content-addressed, so the export directory doubles as a git-backed
 backup: only new files appear as diffs. `opencode-mem import --from <dir>` replays

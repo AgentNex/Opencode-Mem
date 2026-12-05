@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -39,6 +41,130 @@ func openTestStore(t *testing.T) *Store {
 		}
 	})
 	return s
+}
+
+// v1SchemaSQL is the pre-sync schema: the memory tables without sync_id
+// columns and no sync_* tables, stamped user_version = 1. It is what a real v1
+// database looks like, as opposed to a current database with one table dropped.
+const v1SchemaSQL = `
+CREATE TABLE sessions (
+    id TEXT PRIMARY KEY, project TEXT, directory TEXT,
+    started_at TEXT, ended_at TEXT, summary TEXT
+);
+CREATE TABLE observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL,
+    project TEXT, scope TEXT NOT NULL DEFAULT 'project', topic_key TEXT, normalized_hash TEXT,
+    revision_count INTEGER NOT NULL DEFAULT 1, duplicate_count INTEGER NOT NULL DEFAULT 1,
+    last_seen_at TEXT, pinned INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deleted_at TEXT, review_after TEXT, superseded_by INTEGER
+);
+CREATE TABLE observation_versions (
+    id INTEGER PRIMARY KEY, observation_id INTEGER, title TEXT, content TEXT,
+    version INTEGER, created_at TEXT
+);
+CREATE TABLE user_prompts (
+    id INTEGER PRIMARY KEY, session_id TEXT, content TEXT, project TEXT, created_at TEXT
+);
+CREATE TABLE memory_relations (
+    id INTEGER PRIMARY KEY, source_id INTEGER, target_id INTEGER, relation TEXT,
+    confidence REAL, judgment_status TEXT DEFAULT 'pending', created_at TEXT
+);
+PRAGMA user_version = 1;
+`
+
+// createV1Database writes a true v1 database with one row in each of the three
+// tables that gained a sync_id in v2, and returns its path.
+func createV1Database(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "v1.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(v1SchemaSQL); err != nil {
+		t.Fatalf("create v1 schema: %v", err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO sessions(id, project) VALUES('s1', 'x')`,
+		`INSERT INTO observations(session_id, type, title, content, project, scope)
+		 VALUES('s1', 'bugfix', 'v1 memory', 'kept across migration', 'x', 'project')`,
+		`INSERT INTO user_prompts(session_id, content, project) VALUES('s1', 'v1 prompt', 'x')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed v1 database: %v", err)
+		}
+	}
+	return path
+}
+
+// TestOpenMigratesTrueV1Database checks the v1 -> v2 upgrade adds the sync_id
+// columns, keeps the existing rows, and stamps the new version.
+func TestOpenMigratesTrueV1Database(t *testing.T) {
+	cfg := testConfig(t)
+	src := createV1Database(t)
+	if err := copyBackupFile(src, cfg.DBPath); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(cfg)
+	if err != nil {
+		t.Fatalf("Open v1 database: %v", err)
+	}
+	defer s.Close()
+
+	for _, table := range []string{"sessions", "observations", "user_prompts"} {
+		var n int
+		if err := s.DB.QueryRow(
+			`SELECT count(*) FROM pragma_table_info(?) WHERE name = 'sync_id'`, table,
+		).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("%s.sync_id missing after migration", table)
+		}
+	}
+	var v, observations, prompts, sessions int
+	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	if v != SchemaVersion {
+		t.Errorf("user_version = %d, want %d", v, SchemaVersion)
+	}
+	for _, q := range []struct {
+		sql string
+		dst *int
+	}{
+		{`SELECT count(*) FROM observations WHERE title = 'v1 memory'`, &observations},
+		{`SELECT count(*) FROM user_prompts WHERE content = 'v1 prompt'`, &prompts},
+		{`SELECT count(*) FROM sessions WHERE id = 's1'`, &sessions},
+	} {
+		if err := s.DB.QueryRow(q.sql).Scan(q.dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if observations != 1 || prompts != 1 || sessions != 1 {
+		t.Errorf("migrated rows: observations=%d prompts=%d sessions=%d, want 1 each",
+			observations, prompts, sessions)
+	}
+
+	// A migrated store must be writable through the sync-aware save path.
+	res, err := s.SaveObservation(context.Background(), SaveInput{
+		SessionID: "s1", Project: "x", Type: "bugfix", Title: "after", Content: "migration", Scope: "project",
+	})
+	if err != nil {
+		t.Fatalf("save after migration: %v", err)
+	}
+	var syncID sql.NullString
+	if err := s.DB.QueryRow(`SELECT sync_id FROM observations WHERE id = ?`, res.ID).Scan(&syncID); err != nil {
+		t.Fatal(err)
+	}
+	if !syncID.Valid || syncID.String == "" {
+		t.Error("new observation after migration has no sync_id")
+	}
 }
 
 func TestOpenCreatesSchemaAndFTSTables(t *testing.T) {
