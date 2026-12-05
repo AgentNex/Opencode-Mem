@@ -5,6 +5,12 @@ package store
 // plus a manifest. Import (import.go) replays them; because a chunk's id is the
 // hash of its content, re-exporting unchanged data rewrites identical files and
 // a git-synced export directory only ever sees new files as diffs.
+//
+// The manifest is the sole index of an export directory: readers must list
+// chunks through it, never by globbing chunks/. Export prunes chunk files the
+// new manifest does not reference, so an acked-and-re-exported journal leaves
+// no stale chunks behind; a git-synced directory keeps the removed ones in its
+// history.
 
 import (
 	"bytes"
@@ -16,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // ExportChunkSize is the maximum number of mutations in one chunk.
@@ -83,7 +90,36 @@ func (s *Store) Export(ctx context.Context, dir string) (Manifest, error) {
 	if err := writeFileAtomic(filepath.Join(dir, "manifest.json"), data); err != nil {
 		return manifest, err
 	}
+	// The manifest is now the index of record: drop chunk files it no longer
+	// names, after the new one is safely in place.
+	if err := pruneExportChunks(dir, manifest); err != nil {
+		return manifest, err
+	}
 	return manifest, nil
+}
+
+// pruneExportChunks removes chunks/*.jsonl.gz files that the manifest does not
+// reference. It only touches that one glob inside dir/chunks; anything else in
+// the export directory is left alone.
+func pruneExportChunks(dir string, manifest Manifest) error {
+	keep := make(map[string]bool, len(manifest.Chunks))
+	for _, c := range manifest.Chunks {
+		keep[c.ID+".jsonl.gz"] = true
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "chunks"))
+	if err != nil {
+		return fmt.Errorf("prune export chunks: %w", err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".jsonl.gz") || keep[name] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, "chunks", name)); err != nil {
+			return fmt.Errorf("prune export chunk %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // exportChunk encodes one group of mutations as gzipped JSONL, writes it to

@@ -219,6 +219,95 @@ func TestExportEmptyWritesEmptyManifest(t *testing.T) {
 	}
 }
 
+// TestExportPrunesAckedChunks checks that a re-export after the journal is
+// acknowledged leaves neither stale chunk files nor stale manifest entries:
+// the manifest is the index and the directory follows it.
+func TestExportPrunesAckedChunks(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	if _, err := s.SaveObservation(ctx, SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "t", Content: "c", Scope: "project"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	first, err := s.Export(ctx, dir)
+	if err != nil {
+		t.Fatalf("first Export: %v", err)
+	}
+	if len(first.Chunks) != 1 {
+		t.Fatalf("first export has %d chunks, want 1", len(first.Chunks))
+	}
+
+	ms, err := s.PendingMutations(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seqs := make([]int64, len(ms))
+	for i, m := range ms {
+		seqs[i] = m.Seq
+	}
+	if err := s.AckMutations(ctx, seqs); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := s.Export(ctx, dir)
+	if err != nil {
+		t.Fatalf("second Export: %v", err)
+	}
+	if len(second.Chunks) != 0 {
+		t.Fatalf("second export has %d chunks, want 0", len(second.Chunks))
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "chunks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("acked chunks were not pruned: %v", entries)
+	}
+}
+
+// TestExportPruneLeavesUnrelatedFiles checks the prune only removes
+// chunks/*.jsonl.gz: anything else in the export directory survives.
+func TestExportPruneLeavesUnrelatedFiles(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	if _, err := s.SavePrompt(ctx, "manual-save-x", "x", "a prompt"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := s.Export(ctx, dir); err != nil {
+		t.Fatalf("first Export: %v", err)
+	}
+
+	notes := filepath.Join(dir, "notes.txt")
+	keep := filepath.Join(dir, "chunks", "keep.txt")
+	for _, path := range []string{notes, keep} {
+		if err := os.WriteFile(path, []byte("keep me"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ms, err := s.PendingMutations(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seqs := make([]int64, len(ms))
+	for i, m := range ms {
+		seqs[i] = m.Seq
+	}
+	if err := s.AckMutations(ctx, seqs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Export(ctx, dir); err != nil {
+		t.Fatalf("second Export: %v", err)
+	}
+
+	for _, path := range []string{notes, keep} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("unrelated file %s was removed: %v", path, err)
+		}
+	}
+}
+
 // TestExportLeavesNoTemporaryFiles checks the atomic writes cleaned up after
 // themselves: the directory holds exactly the manifest and its chunks.
 func TestExportLeavesNoTemporaryFiles(t *testing.T) {
