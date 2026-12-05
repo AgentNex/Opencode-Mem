@@ -54,7 +54,7 @@ func newRestoreCmd() *cobra.Command {
 			if err := s.Restore(cmd.Context(), args[0]); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s\n", cfg.DBPath, args[0])
+			fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s (previous database saved to %s)\n", cfg.DBPath, args[0], store.PreRestoreSnapshotPath(cfg))
 			return nil
 		},
 	}
