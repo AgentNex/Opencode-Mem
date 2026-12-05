@@ -79,6 +79,7 @@ func newRootCmd() *cobra.Command {
 		newSuggestTopicKeyCmd(),
 		newJudgeCmd(),
 		newCompareCmd(),
+		newServeCmd(),
 		newTUICmd(),
 		newBackupCmd(),
 		newRestoreCmd(),
