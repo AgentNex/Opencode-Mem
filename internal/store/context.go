@@ -35,7 +35,7 @@ func (s *Store) Context(ctx context.Context, project string, budget int) ([]Sear
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT id, type, title, substr(content, 1, 160), COALESCE(project, ''), scope,
 		        COALESCE(topic_key, ''), `+stateExpr+`,
-		        COALESCE(created_at, ''), COALESCE(updated_at, '')
+		        COALESCE(created_at, ''), COALESCE(updated_at, ''), pinned
 		 FROM observations
 		 WHERE `+where+`
 		 ORDER BY pinned DESC, updated_at DESC, id DESC
@@ -49,7 +49,7 @@ func (s *Store) Context(ctx context.Context, project string, budget int) ([]Sear
 	for rows.Next() {
 		var h SearchHit
 		if err := rows.Scan(&h.ID, &h.Type, &h.Title, &h.Snippet, &h.Project, &h.Scope,
-			&h.TopicKey, &h.State, &h.CreatedAt, &h.UpdatedAt); err != nil {
+			&h.TopicKey, &h.State, &h.CreatedAt, &h.UpdatedAt, &h.Pinned); err != nil {
 			return nil, fmt.Errorf("context: scan: %w", err)
 		}
 		hits = append(hits, h)

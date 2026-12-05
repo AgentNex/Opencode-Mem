@@ -21,6 +21,17 @@ func tuiViewOpenDetail(t *testing.T, m tea.Model) tea.Model {
 	return m
 }
 
+// tuiViewModel casts a tea.Model back to the concrete Model so a test can read
+// its state.
+func tuiViewModel(t *testing.T, m tea.Model) Model {
+	t.Helper()
+	mm, ok := m.(Model)
+	if !ok {
+		t.Fatalf("model is %T, want tui.Model", m)
+	}
+	return mm
+}
+
 func TestEnterOpensDetailAndPinToggles(t *testing.T) {
 	s := tuiTestStore(t)
 	ctx := context.Background()
@@ -158,5 +169,116 @@ func TestStatsViewRendersStoreStats(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Errorf("stats view is missing %q:\n%s", want, view)
 		}
+	}
+}
+
+func TestPinUnpinsAlreadyPinnedObservation(t *testing.T) {
+	s := tuiTestStore(t)
+	ctx := context.Background()
+	a, err := s.SaveObservation(ctx, store.SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "pinned one", Content: "body", Scope: "project"})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if err := s.SetPinned(ctx, a.ID, true); err != nil {
+		t.Fatalf("pin: %v", err)
+	}
+
+	var m tea.Model = New(s, "x")
+	m = tuiViewOpenDetail(t, m)
+	if !strings.Contains(m.View(), "scope project  pinned") {
+		t.Fatalf("detail does not show the pinned state:\n%s", m.View())
+	}
+
+	m = tuiRunes(m, "p")
+	st, err := s.Stats(ctx, "x")
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	if st.Pinned != 0 {
+		t.Fatalf("first p on a pinned observation left pinned = %d, want 0", st.Pinned)
+	}
+	if !strings.Contains(m.View(), "scope project  unpinned") {
+		t.Fatalf("detail does not show the unpinned state:\n%s", m.View())
+	}
+}
+
+func TestPinErrorIsShown(t *testing.T) {
+	s := tuiTestStore(t)
+	ctx := context.Background()
+	a, err := s.SaveObservation(ctx, store.SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "gone", Content: "body", Scope: "project"})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	var m tea.Model = New(s, "x")
+	m = tuiViewOpenDetail(t, m)
+	// Remove the row behind the model's back so SetPinned fails.
+	if err := s.DeleteObservation(ctx, a.ID, true); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	m = tuiRunes(m, "p")
+	if !strings.Contains(m.View(), "error:") {
+		t.Fatalf("pin failure was not shown:\n%s", m.View())
+	}
+}
+
+func TestDeleteConfirmationIsBoundToConfirmedObservation(t *testing.T) {
+	s := tuiTestStore(t)
+	ctx := context.Background()
+	a, err := s.SaveObservation(ctx, store.SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "shared alpha", Content: "a", Scope: "project"})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	b, err := s.SaveObservation(ctx, store.SaveInput{SessionID: "manual-save-x", Project: "x", Type: "discovery", Title: "shared beta", Content: "b", Scope: "project"})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// Narrow the list to both observations, open the first hit's detail.
+	var m tea.Model = New(s, "x")
+	m = tuiRunes(m, "/")
+	m = tuiRunes(m, "shared")
+	m = tuiKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = tuiViewOpenDetail(t, m)
+	confirmed := tuiViewModel(t, m).detail.ID
+
+	// d binds the confirmation; j must not move the target; y deletes exactly
+	// the confirmed observation.
+	m = tuiRunes(m, "d")
+	m = tuiRunes(m, "j")
+	m = tuiRunes(m, "y")
+
+	if _, err := s.GetObservation(ctx, confirmed); err == nil {
+		t.Fatalf("confirmed observation %d was not deleted", confirmed)
+	}
+	other := a.ID
+	if confirmed == a.ID {
+		other = b.ID
+	}
+	if _, err := s.GetObservation(ctx, other); err != nil {
+		t.Fatalf("unrelated observation %d was deleted: %v", other, err)
+	}
+}
+
+func TestDeleteConfirmationClearedByCancel(t *testing.T) {
+	s := tuiTestStore(t)
+	ctx := context.Background()
+	a, err := s.SaveObservation(ctx, store.SaveInput{SessionID: "manual-save-x", Project: "x", Type: "bugfix", Title: "keep me", Content: "body", Scope: "project"})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	var m tea.Model = New(s, "x")
+	m = tuiViewOpenDetail(t, m)
+	m = tuiRunes(m, "d")
+	m = tuiKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if strings.Contains(m.View(), "delete this observation? y/n") {
+		t.Fatalf("esc did not clear the confirmation:\n%s", m.View())
+	}
+	// y after cancelling must not delete anything.
+	m = tuiRunes(m, "y")
+	if _, err := s.GetObservation(ctx, a.ID); err != nil {
+		t.Fatalf("y after cancel deleted the observation: %v", err)
 	}
 }

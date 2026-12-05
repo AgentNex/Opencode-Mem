@@ -58,18 +58,22 @@ type Model struct {
 	hits   []store.SearchHit
 	cursor int
 
-	detail        store.ObservationDetail
-	timeline      []store.SearchHit
-	stats         store.Stats
-	pinned        map[int64]bool // pin toggles made in this session
-	confirmDelete bool
-	err           error
+	detail   store.ObservationDetail
+	timeline []store.SearchHit
+	stats    store.Stats
+
+	// pendingDeleteID is the observation the user confirmed with d; while it
+	// is non-zero only y, n, esc and q are accepted, so navigation cannot move
+	// the target out from under the confirmation.
+	pendingDeleteID   int64
+	pendingDeleteBack view
+	err               error
 }
 
 // New builds the TUI model, starting on the recent view, and loads its first
 // page of observations.
 func New(st *store.Store, project string) Model {
-	m := Model{store: st, project: project, ctx: context.Background(), view: viewRecent, pinned: map[int64]bool{}}
+	m := Model{store: st, project: project, ctx: context.Background(), view: viewRecent}
 	m.refresh()
 	return m
 }
@@ -117,6 +121,27 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	// While a delete is pending only the answer keys are accepted: navigation
+	// must not change which observation the confirmation refers to.
+	if m.pendingDeleteID != 0 {
+		switch msg.String() {
+		case "y":
+			id, back := m.pendingDeleteID, m.pendingDeleteBack
+			m.pendingDeleteID = 0
+			if err := m.store.DeleteObservation(m.ctx, id, false); err != nil {
+				m.err = err
+			} else {
+				m.view = back
+				m.refresh()
+			}
+		case "n", "esc":
+			m.pendingDeleteID = 0
+		case "q":
+			return m, tea.Quit
+		}
+		return m, nil
+	}
+
 	switch msg.String() {
 	case "q":
 		return m, tea.Quit
@@ -124,10 +149,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.view = viewSearch
 		m.focus = true
 	case "esc":
-		if m.confirmDelete {
-			m.confirmDelete = false
-			return m, nil
-		}
 		switch m.view {
 		case viewDetail:
 			m.view = m.back
@@ -153,31 +174,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.refresh()
 	case "p":
 		if m.view == viewDetail && m.detail.ID != 0 {
-			id := m.detail.ID
-			m.pinned[id] = !m.pinned[id]
-			if err := m.store.SetPinned(m.ctx, id, m.pinned[id]); err != nil {
-				m.err = err
-			}
-			m.refresh()
-		}
-	case "d":
-		if m.view == viewDetail && m.detail.ID != 0 {
-			m.confirmDelete = true
-		}
-	case "y":
-		if m.confirmDelete && m.detail.ID != 0 {
-			id := m.detail.ID
-			m.confirmDelete = false
-			if err := m.store.DeleteObservation(m.ctx, id, false); err != nil {
+			// Only refresh on success: refresh clears m.err, which would hide
+			// a failed pin write.
+			if err := m.store.SetPinned(m.ctx, m.detail.ID, !m.detail.Pinned); err != nil {
 				m.err = err
 			} else {
-				m.view = m.back
 				m.refresh()
 			}
 		}
-	case "n":
-		if m.confirmDelete {
-			m.confirmDelete = false
+	case "d":
+		if m.view == viewDetail && m.detail.ID != 0 {
+			m.pendingDeleteID = m.detail.ID
+			m.pendingDeleteBack = m.back
 		}
 	case "j", "down":
 		if m.cursor < len(m.hits)-1 {
@@ -197,7 +205,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if (m.view == viewSearch || m.view == viewRecent) && len(m.hits) > 0 {
 			m.back = m.view
 			m.view = viewDetail
-			m.confirmDelete = false
 			m.refresh()
 		}
 	}
@@ -304,7 +311,7 @@ func (m Model) help() string {
 	if m.focus {
 		return "esc: leave search  ctrl+c: quit"
 	}
-	if m.confirmDelete {
+	if m.pendingDeleteID != 0 {
 		return "y: delete  n: cancel"
 	}
 	switch m.view {

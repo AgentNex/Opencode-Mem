@@ -14,8 +14,12 @@ func (m Model) detailView() string {
 		return dimStyle.Render("nothing selected")
 	}
 	var b strings.Builder
+	pin := "unpinned"
+	if d.Pinned {
+		pin = "pinned"
+	}
 	b.WriteString(titleStyle.Render(d.Title) + "\n")
-	b.WriteString(dimStyle.Render(fmt.Sprintf("%s  %s  project %s  scope %s", d.Type, d.State, d.Project, d.Scope)) + "\n")
+	b.WriteString(dimStyle.Render(fmt.Sprintf("%s  %s  project %s  scope %s  %s", d.Type, d.State, d.Project, d.Scope, pin)) + "\n")
 	b.WriteString(dimStyle.Render("updated "+d.UpdatedAt) + "\n\n")
 	b.WriteString(d.Content)
 	if len(d.Versions) > 0 {
@@ -30,7 +34,7 @@ func (m Model) detailView() string {
 			b.WriteString(fmt.Sprintf("  %s %d\n", r.Relation, r.TargetID))
 		}
 	}
-	if m.confirmDelete {
+	if m.pendingDeleteID != 0 {
 		b.WriteString("\n\n" + errorStyle.Render("delete this observation? y/n"))
 	}
 	return b.String()

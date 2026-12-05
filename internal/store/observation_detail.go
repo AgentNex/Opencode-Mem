@@ -40,9 +40,9 @@ func (s *Store) GetObservation(ctx context.Context, id int64) (ObservationDetail
 	var project, topicKey, createdAt, updatedAt, deletedAt sql.NullString
 
 	err := s.DB.QueryRowContext(ctx,
-		`SELECT id, type, title, project, scope, topic_key, created_at, updated_at, deleted_at, `+stateExpr+`, content
+		`SELECT id, type, title, project, scope, topic_key, created_at, updated_at, deleted_at, `+stateExpr+`, content, pinned
 		 FROM observations WHERE id = ? AND deleted_at IS NULL`, id,
-	).Scan(&d.ID, &d.Type, &d.Title, &project, &d.Scope, &topicKey, &createdAt, &updatedAt, &deletedAt, &d.State, &d.Content)
+	).Scan(&d.ID, &d.Type, &d.Title, &project, &d.Scope, &topicKey, &createdAt, &updatedAt, &deletedAt, &d.State, &d.Content, &d.Pinned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ObservationDetail{}, errObservationNotFound
 	}
@@ -117,7 +117,7 @@ func (s *Store) Timeline(ctx context.Context, id int64) ([]SearchHit, error) {
 	}
 
 	rows, err := s.DB.QueryContext(ctx,
-		`SELECT id, type, title, project, scope, topic_key, created_at, updated_at, `+stateExpr+`, substr(content, 1, 160)
+		`SELECT id, type, title, project, scope, topic_key, created_at, updated_at, `+stateExpr+`, substr(content, 1, 160), pinned
 		 FROM observations WHERE session_id = ? AND deleted_at IS NULL ORDER BY created_at, id`, sessionID.String)
 	if err != nil {
 		return nil, fmt.Errorf("timeline %d: %w", id, err)
@@ -128,7 +128,7 @@ func (s *Store) Timeline(ctx context.Context, id int64) ([]SearchHit, error) {
 	for rows.Next() {
 		var h SearchHit
 		var project, topicKey, createdAt, updatedAt, snippet sql.NullString
-		if err := rows.Scan(&h.ID, &h.Type, &h.Title, &project, &h.Scope, &topicKey, &createdAt, &updatedAt, &h.State, &snippet); err != nil {
+		if err := rows.Scan(&h.ID, &h.Type, &h.Title, &project, &h.Scope, &topicKey, &createdAt, &updatedAt, &h.State, &snippet, &h.Pinned); err != nil {
 			return nil, fmt.Errorf("timeline %d: %w", id, err)
 		}
 		h.Project = project.String
