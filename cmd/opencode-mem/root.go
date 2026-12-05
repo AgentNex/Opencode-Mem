@@ -80,6 +80,8 @@ func newRootCmd() *cobra.Command {
 		newJudgeCmd(),
 		newCompareCmd(),
 		newTUICmd(),
+		newRemoteCmd(),
+		newCloudCmd(),
 	)
 	wrapArgs(cmd)
 	return cmd
