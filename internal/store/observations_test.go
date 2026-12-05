@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -235,5 +236,131 @@ func TestSaveTransactionIsImmediate(t *testing.T) {
 	if _, err := other.DB.Exec(`BEGIN IMMEDIATE`); err == nil {
 		other.DB.Exec(`ROLLBACK`)
 		t.Fatal("a second connection acquired the write lock: the save transaction is deferred, not immediate")
+	}
+}
+
+// reviewAfterIsMonthsAhead reports whether id's review_after sits about months
+// months in the future. The comparison happens in SQLite with a two-minute
+// tolerance so the test cannot flake on a clock tick.
+func reviewAfterIsMonthsAhead(t *testing.T, s *Store, id int64, months int) bool {
+	t.Helper()
+	var ok int
+	if err := s.DB.QueryRow(
+		`SELECT review_after IS NOT NULL AND abs(julianday(review_after) - julianday('now', ?)) < 0.002
+		 FROM observations WHERE id = ?`,
+		fmt.Sprintf("+%d months", months), id,
+	).Scan(&ok); err != nil {
+		t.Fatal(err)
+	}
+	return ok == 1
+}
+
+// TestSaveAssignsReviewAfterByType pins the review policy: volatile types
+// expire in 3 months, working knowledge in 6, durable knowledge in 12, and
+// anything else never expires.
+func TestSaveAssignsReviewAfterByType(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		typ    string
+		months int
+	}{
+		{"config", 3}, {"preference", 3},
+		{"discovery", 6}, {"pattern", 6}, {"decision", 6},
+		{"architecture", 12}, {"bugfix", 12}, {"policy", 12},
+	} {
+		res, err := s.SaveObservation(ctx, SaveInput{
+			SessionID: "manual-save-x", Project: "x", Type: tc.typ,
+			Title: tc.typ, Content: "content of " + tc.typ, Scope: "project",
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.typ, err)
+		}
+		if !reviewAfterIsMonthsAhead(t, s, res.ID, tc.months) {
+			t.Errorf("%s: review_after is not %d months ahead", tc.typ, tc.months)
+		}
+	}
+
+	res, err := s.SaveObservation(ctx, SaveInput{
+		SessionID: "manual-save-x", Project: "x", Type: "note", Title: "n", Content: "c", Scope: "project",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reviewAfter sql.NullString
+	if err := s.DB.QueryRow(`SELECT review_after FROM observations WHERE id = ?`, res.ID).Scan(&reviewAfter); err != nil {
+		t.Fatal(err)
+	}
+	if reviewAfter.Valid {
+		t.Errorf("note: review_after = %q, want NULL", reviewAfter.String)
+	}
+}
+
+// TestConfigObservationNeedsReviewAfterItsDate checks a saved config memory is
+// active before its date and needs_review once review_after has passed, as the
+// read path reports it.
+func TestConfigObservationNeedsReviewAfterItsDate(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	res, err := s.SaveObservation(ctx, SaveInput{
+		SessionID: "manual-save-x", Project: "x", Type: "config",
+		Title: "rotating key", Content: "the key rotates quarterly", Scope: "project",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hits, err := s.Context(ctx, "x", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].State != "active" {
+		t.Fatalf("before its date: %+v, want one active hit", hits)
+	}
+
+	if _, err := s.DB.Exec(`UPDATE observations SET review_after = datetime('now', '-1 day') WHERE id = ?`, res.ID); err != nil {
+		t.Fatal(err)
+	}
+	hits, err = s.Context(ctx, "x", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].State != "needs_review" {
+		t.Fatalf("after its date: %+v, want one needs_review hit", hits)
+	}
+}
+
+// TestTopicUpdateKeepsExplicitReviewAfter checks an update of a topic row does
+// not overwrite a review_after that was set deliberately.
+func TestTopicUpdateKeepsExplicitReviewAfter(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	in := SaveInput{
+		SessionID: "manual-save-x", Project: "x", Type: "config",
+		Title: "first", Content: "first content", Scope: "project", TopicKey: "architecture/auth",
+	}
+	res, err := s.SaveObservation(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const explicit = "2030-01-01 00:00:00"
+	if _, err := s.DB.Exec(`UPDATE observations SET review_after = ? WHERE id = ?`, explicit, res.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	in.Title, in.Content = "second", "second content"
+	updated, err := s.SaveObservation(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != res.ID || updated.Action != "updated" {
+		t.Fatalf("topic update = %+v, want an update of row %d", updated, res.ID)
+	}
+	var got sql.NullString
+	if err := s.DB.QueryRow(`SELECT review_after FROM observations WHERE id = ?`, res.ID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.String != explicit {
+		t.Fatalf("review_after = %q, want the explicit %q", got.String, explicit)
 	}
 }

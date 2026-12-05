@@ -103,9 +103,9 @@ func (s *Store) SaveObservation(ctx context.Context, in SaveInput) (SaveResult, 
 
 	case errors.Is(err, sql.ErrNoRows):
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO observations(session_id, type, title, content, project, scope, topic_key, normalized_hash, last_seen_at, created_at, updated_at, sync_id)
-			 VALUES(?, ?, ?, ?, ?, ?, NULL, ?, datetime('now'), datetime('now'), datetime('now'), ?)`,
-			in.SessionID, in.Type, in.Title, in.Content, in.Project, in.Scope, hash, NewSyncID(),
+			`INSERT INTO observations(session_id, type, title, content, project, scope, topic_key, normalized_hash, last_seen_at, created_at, updated_at, review_after, sync_id)
+			 VALUES(?, ?, ?, ?, ?, ?, NULL, ?, datetime('now'), datetime('now'), datetime('now'), datetime('now', ?), ?)`,
+			in.SessionID, in.Type, in.Title, in.Content, in.Project, in.Scope, hash, reviewAfterArg(in.Type), NewSyncID(),
 		)
 		if err != nil {
 			return SaveResult{}, fmt.Errorf("save observation: insert: %w", err)
