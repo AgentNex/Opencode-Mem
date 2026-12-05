@@ -4,9 +4,13 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { registerTools } from './tools.ts';
+
 /** Builds the Opencode-Mem MCP server. */
 export function server(): McpServer {
-  return new McpServer({ name: 'opencode-mem', version: '1.0.0' });
+  const s = new McpServer({ name: 'opencode-mem', version: '1.0.0' });
+  registerTools(s);
+  return s;
 }
 
 /**
