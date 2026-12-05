@@ -12,9 +12,21 @@ die() { say "opencode-mem install: $*"; exit 1; }
 
 command -v curl >/dev/null 2>&1 || die "curl is required (pkg install curl)"
 
+# Termux (Android) must get the android build: a linux-targeted Go binary dies
+# under Android seccomp (SIGSYS on faccessat2) when it resolves the project.
+is_termux=0
+case "${PREFIX:-}" in
+  *com.termux*) is_termux=1 ;;
+esac
+if [ -n "${ANDROID_ROOT:-}" ]; then
+  is_termux=1
+fi
+
 os=$(uname -s)
 case "$os" in
-  Linux)  os=linux ;;
+  Linux)
+    if [ "$is_termux" = 1 ]; then os=android; else os=linux; fi
+    ;;
   Darwin) os=darwin ;;
   *) die "unsupported OS: $os (build from source instead)" ;;
 esac
@@ -37,7 +49,12 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/opencode-mem-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 say "downloading $asset"
-curl -fsSL -o "$tmp/$asset" "$base/$asset" || die "download failed: $base/$asset"
+if ! curl -fsSL -o "$tmp/$asset" "$base/$asset"; then
+  if [ "$os" = android ]; then
+    die "no android build for $arch: $base/$asset is missing (Termux on arm64 uses the android/arm64 build; build from source on other ABIs)"
+  fi
+  die "download failed: $base/$asset"
+fi
 curl -fsSL -o "$tmp/checksums.txt" "$base/checksums.txt" || die "download failed: $base/checksums.txt"
 
 if command -v sha256sum >/dev/null 2>&1; then

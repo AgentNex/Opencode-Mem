@@ -21,6 +21,10 @@ jobs:
         run: CGO_ENABLED=0 go vet ./...
       - name: test
         run: CGO_ENABLED=0 go test ./...
+      # Prove the Termux target compiles; the android binary cannot run on the
+      # ubuntu runner (it is for Android's libc/seccomp, not desktop Linux).
+      - name: build (android/arm64, Termux target)
+        run: GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o /tmp/opencode-mem-android ./cmd/opencode-mem
 
   mcp:
     runs-on: ubuntu-latest
