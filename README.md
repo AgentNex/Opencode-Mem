@@ -36,36 +36,6 @@ published `checksums.txt`, and installs to `$PREFIX/bin` on Termux (else
 `~/.local/bin`). Set `OPENCODE_MEM_VERSION=v0.1.0` to pin a release, or
 `OPENCODE_MEM_INSTALL_DIR` to choose the destination.
 
-## Install on Termux (from source)
-
-```sh
-pkg install golang sqlite nodejs git
-git clone https://github.com/AgentNex/Opencode-Mem.git ~/opencode-mem
-cd ~/opencode-mem
-./scripts/build-termux.sh
-```
-
-The script checks for `go`, `node` and `npm`, builds `bin/opencode-mem` with
-`CGO_ENABLED=0`, runs `npm ci && npm run build` in `mcp/`, then runs
-`opencode-mem init` and `opencode-mem doctor` against a temporary data directory. It is
-idempotent and fails fast (`set -eu`).
-
-Equivalent manual build:
-
-```sh
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/opencode-mem ./cmd/opencode-mem
-(cd mcp && npm ci && npm run build)
-```
-
-The `sqlite` package is only for the `sqlite3` shell to inspect `opencode-mem.db` by
-hand. The MCP package requires Node >= 24 (see `mcp/package.json` engines).
-
-Put `bin/opencode-mem` on `PATH`, or point `OPENCODE_MEM_BIN` at it from the MCP config:
-
-```sh
-export PATH="$HOME/opencode-mem/bin:$PATH"
-```
-
 ## Quick start
 
 ```sh
@@ -318,8 +288,7 @@ make termux    # ./scripts/build-termux.sh end to end
 
 MCP tests: `cd mcp && npm test`.
 
-More docs: [MCP setup](docs/MCP-SETUP.md), [cloud sync](docs/CLOUD-SYNC.md),
-and the [design](docs/superpowers/specs/2026-12-05-opencode-mem-design.md).
+More docs: [MCP setup](docs/MCP-SETUP.md), [cloud sync](docs/CLOUD-SYNC.md).
 
 ## Not in this build
 
