@@ -45,7 +45,7 @@ func (s *Store) Stats(ctx context.Context, project string) (Stats, error) {
 		{" AND deleted_at IS NULL", &st.Live},
 		{" AND deleted_at IS NOT NULL", &st.Deleted},
 		{" AND deleted_at IS NULL AND pinned = 1", &st.Pinned},
-		{" AND deleted_at IS NULL AND review_after IS NOT NULL AND review_after <= datetime('now')", &st.NeedsReview},
+		{" AND deleted_at IS NULL AND review_after IS NOT NULL AND datetime(review_after) <= datetime('now')", &st.NeedsReview},
 	}
 	for _, c := range counts {
 		q := `SELECT count(*) FROM observations WHERE 1=1` + visible + c.cond

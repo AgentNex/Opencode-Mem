@@ -181,6 +181,26 @@ func TestStatsProjectFilterUsesProjectAndGlobalVisibility(t *testing.T) {
 	}
 }
 
+func TestStatsNeedsReviewNormalizesTimestampFormats(t *testing.T) {
+	s := openTestStore(t)
+	var today string
+	if err := s.DB.QueryRow(`SELECT strftime('%Y-%m-%d', 'now')`).Scan(&today); err != nil {
+		t.Fatal(err)
+	}
+	// Same date as now but in RFC3339: the 'T' sorts after the space of the
+	// canonical form, so a plain TEXT comparison would miss these even though
+	// they are in the past.
+	insertObservation(t, s, "alpha", "project", "bugfix", "review_after = '"+today+"T00:00:00Z'")
+	insertObservation(t, s, "alpha", "project", "bugfix", "review_after = '"+today+"T00:00:00+02:00'")
+	st, err := s.Stats(context.Background(), "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.NeedsReview != 2 {
+		t.Fatalf("NeedsReview = %d, want 2 for non-canonical review_after values", st.NeedsReview)
+	}
+}
+
 func TestStatsEmptyStoreReturnsEmptyNonNilMaps(t *testing.T) {
 	s := openTestStore(t)
 	st, err := s.Stats(context.Background(), "alpha")
