@@ -109,7 +109,9 @@ func Stop(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	if !processAlive(pid) {
+	if !pidLooksLikeDaemon(pid, serverJSONPID(cfg)) {
+		// The pid is dead, or it was reused by an unrelated process: the
+		// pidfile is stale. Never signal a stranger.
 		_ = os.Remove(cfg.PIDPath)
 		return nil
 	}
@@ -146,8 +148,20 @@ func StatusOf(cfg config.Config) (Status, error) {
 		return Status{}, nil
 	}
 
+	info, infoErr := readServerInfo(cfg.ServerInfoPath)
+	serverPID := 0
+	if infoErr == nil {
+		serverPID = info.PID
+	}
+	// The pid may have been reused by an unrelated process; only report the
+	// daemon when the pid and its command line still look like ours.
+	if !pidLooksLikeDaemon(pid, serverPID) {
+		_ = os.Remove(cfg.PIDPath)
+		return Status{}, nil
+	}
+
 	st := Status{Running: true, PID: pid}
-	if info, err := readServerInfo(cfg.ServerInfoPath); err == nil && info.PID == pid {
+	if infoErr == nil && info.PID == pid {
 		st.URL = info.URL
 		if started, err := time.Parse(time.RFC3339, info.StartedAt); err == nil {
 			st.Uptime = time.Since(started).Truncate(time.Second).String()
@@ -242,6 +256,44 @@ func readServerInfo(path string) (serverInfo, error) {
 func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// pidLooksLikeDaemon reports whether pid belongs to our daemon rather than an
+// unrelated process that reused the pid. serverJSONPID is the pid recorded in
+// server.json, or 0 when unknown. On systems without /proc the command line
+// cannot be read, so liveness and the server.json pid are the only evidence.
+func pidLooksLikeDaemon(pid int, serverJSONPID int) bool {
+	if !processAlive(pid) {
+		return false
+	}
+	if serverJSONPID != 0 && serverJSONPID != pid {
+		return false
+	}
+	if cmdline := readCmdline(pid); cmdline != "" && !strings.Contains(cmdline, "opencode-mem") {
+		return false
+	}
+	return true
+}
+
+// serverJSONPID returns the pid recorded in server.json, or 0 when the file is
+// missing or unreadable.
+func serverJSONPID(cfg config.Config) int {
+	info, err := readServerInfo(cfg.ServerInfoPath)
+	if err != nil {
+		return 0
+	}
+	return info.PID
+}
+
+// readCmdline returns the command line of pid with NUL separators turned into
+// spaces, or "" when it cannot be read (no /proc, permission, or a process
+// that has just exited).
+func readCmdline(pid int) string {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return ""
+	}
+	return strings.ReplaceAll(strings.TrimRight(string(data), "\x00"), "\x00", " ")
 }
 
 // rotateLog moves daemon.log to daemon.log.1 once it reaches maxLogSize,

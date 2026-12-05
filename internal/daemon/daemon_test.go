@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/gentleman-programming/opencode-mem/internal/config"
@@ -153,5 +155,109 @@ func TestDaemonStopWithoutPIDFile(t *testing.T) {
 	cfg := daemonTestConfig(t)
 	if err := Stop(cfg); err != nil {
 		t.Fatalf("stop without pidfile: %v", err)
+	}
+}
+
+// daemonSpawnNamedSleeper starts a long-lived process whose command line
+// contains "opencode-mem" (a symlink to sleep), so the /proc check can recognise it.
+func daemonSpawnNamedSleeper(t *testing.T) *exec.Cmd {
+	t.Helper()
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skipf("sleep not available: %v", err)
+	}
+	link := filepath.Join(t.TempDir(), "opencode-mem-sleeper")
+	if err := os.Symlink(sleep, link); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(link, "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	return cmd
+}
+
+// daemonWritePIDFiles records pid in the pidfile and serverPID in server.json.
+func daemonWritePIDFiles(t *testing.T, cfg config.Config, pid, serverPID int) {
+	t.Helper()
+	if err := os.WriteFile(cfg.PIDPath, []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if serverPID != 0 {
+		info := fmt.Sprintf(`{"url":"http://127.0.0.1:1","pid":%d,"started_at":"2020-01-01T00:00:00Z"}`, serverPID)
+		if err := os.WriteFile(cfg.ServerInfoPath, []byte(info), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDaemonPIDLooksLikeDaemon(t *testing.T) {
+	if pidLooksLikeDaemon(1<<30, 0) {
+		t.Fatal("dead pid reported as daemon")
+	}
+
+	sleeper := daemonSpawnNamedSleeper(t)
+	pid := sleeper.Process.Pid
+	if !pidLooksLikeDaemon(pid, 0) {
+		t.Fatal("opencode-mem-named process not recognised")
+	}
+	if !pidLooksLikeDaemon(pid, pid) {
+		t.Fatal("matching server.json pid rejected")
+	}
+	if pidLooksLikeDaemon(pid, pid+1) {
+		t.Fatal("mismatched server.json pid accepted")
+	}
+}
+
+func TestDaemonPIDLooksLikeDaemonRejectsUnrelatedProcess(t *testing.T) {
+	if _, err := os.Stat("/proc/self/cmdline"); err != nil {
+		t.Skip("no /proc: command line cannot be checked")
+	}
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	if pidLooksLikeDaemon(cmd.Process.Pid, 0) {
+		t.Fatal("unrelated process accepted as daemon")
+	}
+}
+
+func TestDaemonStopDoesNotSignalOnPIDMismatch(t *testing.T) {
+	cfg := daemonTestConfig(t)
+	sleeper := daemonSpawnNamedSleeper(t)
+	pid := sleeper.Process.Pid
+	daemonWritePIDFiles(t, cfg, pid, pid+1)
+
+	if err := Stop(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := sleeper.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("unrelated process was signaled: %v", err)
+	}
+	if _, err := os.Stat(cfg.PIDPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale pidfile not removed: %v", err)
+	}
+}
+
+func TestDaemonStatusRejectsPIDMismatch(t *testing.T) {
+	cfg := daemonTestConfig(t)
+	sleeper := daemonSpawnNamedSleeper(t)
+	pid := sleeper.Process.Pid
+	daemonWritePIDFiles(t, cfg, pid, pid+1)
+
+	st, err := StatusOf(cfg)
+	if err != nil || st.Running {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if _, err := os.Stat(cfg.PIDPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale pidfile not removed: %v", err)
 	}
 }
