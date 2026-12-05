@@ -85,6 +85,8 @@ func newRootCmd() *cobra.Command {
 		newBackupCmd(),
 		newRestoreCmd(),
 		newExportCmd(),
+		newImportCmd(),
+		newSyncCmd(),
 		newRemoteCmd(),
 		newCloudCmd(),
 	)

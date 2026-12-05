@@ -59,6 +59,24 @@ opencode-mem cloud enroll https://memory.example.com --name origin --token "$TOK
 `enroll` checks `/health`, proves the token with a cheap authenticated request,
 and saves the remote to `remotes.json`.
 
+## Pushing and pulling
+
+```sh
+opencode-mem sync push              # one remote configured
+opencode-mem sync push --remote b   # choose when several are configured
+opencode-mem sync pull --remote b
+opencode-mem sync status            # per-remote state, last error and next retry
+```
+
+A push acknowledges mutations for the whole store, so it has exactly one
+target: with more than one remote configured, `--remote <name>` is required.
+The daemon's autosync follows the same rule: it syncs only the first configured
+remote and logs that choice. Pull cursors are per remote (`sync_state`), so a
+different remote can still be pulled explicitly.
+
+`opencode-mem export --out DIR` and `opencode-mem import --from DIR` move the same chunked
+format by hand (for example through git) without a server.
+
 ## Protocol
 
 - `POST /sync/push` accepts `{"chunks":[{"id": "...", "mutations": [...]}]}`.

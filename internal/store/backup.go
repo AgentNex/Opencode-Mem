@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -67,8 +68,21 @@ func (s *Store) Restore(ctx context.Context, path string) error {
 	if backupSamePath(path, snapshot) {
 		return fmt.Errorf("restore from %s: refusing to restore from the pre-restore snapshot path", path)
 	}
-	if err := validateBackupFile(ctx, path); err != nil {
+	version, err := validateBackupFile(ctx, path)
+	if err != nil {
 		return err
+	}
+
+	// An older backup is migrated forward first: copy it aside, let the normal
+	// migration path bring it to SchemaVersion, and restore from that copy.
+	source := path
+	if version < SchemaVersion {
+		migrated, cleanup, err := migrateBackupCopy(ctx, path)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		source = migrated
 	}
 
 	// Keep a copy of the current database before touching it, so a restore
@@ -80,7 +94,7 @@ func (s *Store) Restore(ctx context.Context, path string) error {
 		return fmt.Errorf("restore: write safety snapshot %s: %w", snapshot, err)
 	}
 
-	if _, err := s.DB.ExecContext(ctx, `ATTACH DATABASE ? AS backup`, path); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `ATTACH DATABASE ? AS backup`, source); err != nil {
 		return fmt.Errorf("restore from %s: attach: %w", path, err)
 	}
 	attached := true
@@ -141,24 +155,22 @@ func (s *Store) Restore(ctx context.Context, path string) error {
 }
 
 // validateBackupFile opens path read-only and requires it to be an opencode-mem
-// database at exactly this binary's schema version, with every content table.
-func validateBackupFile(ctx context.Context, path string) error {
+// database no newer than this binary's schema, with every content table. It
+// returns the schema version found so Restore can migrate an older one.
+func validateBackupFile(ctx context.Context, path string) (int, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
 	if err != nil {
-		return fmt.Errorf("restore from %s: open: %w", path, err)
+		return 0, fmt.Errorf("restore from %s: open: %w", path, err)
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 
 	var version int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return fmt.Errorf("restore from %s: read schema version: %w", path, err)
+		return 0, fmt.Errorf("restore from %s: read schema version: %w", path, err)
 	}
-	if version != SchemaVersion {
-		if version > SchemaVersion {
-			return fmt.Errorf("backup schema is newer than this binary (have %d, want %d); upgrade opencode-mem", version, SchemaVersion)
-		}
-		return fmt.Errorf("restore from %s: unsupported schema version %d (want %d); is this an opencode-mem backup?", path, version, SchemaVersion)
+	if version > SchemaVersion {
+		return version, fmt.Errorf("backup schema is newer than this binary (have %d, want %d); upgrade opencode-mem", version, SchemaVersion)
 	}
 
 	for _, table := range backupTables {
@@ -166,13 +178,62 @@ func validateBackupFile(ctx context.Context, path string) error {
 		if err := db.QueryRowContext(ctx,
 			`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table,
 		).Scan(&n); err != nil {
-			return fmt.Errorf("restore from %s: inspect schema: %w", path, err)
+			return version, fmt.Errorf("restore from %s: inspect schema: %w", path, err)
 		}
 		if n == 0 {
-			return fmt.Errorf("restore from %s: not an opencode-mem backup: missing table %q", path, table)
+			return version, fmt.Errorf("restore from %s: not an opencode-mem backup: missing table %q", path, table)
 		}
 	}
-	return nil
+	return version, nil
+}
+
+// migrateBackupCopy copies an older backup into a temporary data directory and
+// opens it through the normal migration path, returning the migrated database
+// path. The caller must call cleanup when done.
+func migrateBackupCopy(ctx context.Context, path string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "opencode-mem-restore-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("restore from %s: create temp dir: %w", path, err)
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+
+	dst := filepath.Join(dir, "backup.db")
+	if err := copyBackupFile(path, dst); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("restore from %s: %w", path, err)
+	}
+	// Open runs the same migrations as a live database, so a v1 backup gains
+	// every table and index a current one has. Close checkpoints the WAL back
+	// into the file before it is attached.
+	st, err := Open(config.Config{DataDir: dir, DBPath: dst})
+	if err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("restore from %s: migrate: %w", path, err)
+	}
+	if err := st.Close(); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("restore from %s: migrate: %w", path, err)
+	}
+	return dst, cleanup, nil
+}
+
+// copyBackupFile copies src to dst, creating dst with owner-only permissions.
+func copyBackupFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open backup: %w", err)
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("create migrated backup: %w", err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return fmt.Errorf("copy backup: %w", err)
+	}
+	return out.Close()
 }
 
 // backupSamePath reports whether a and b name the same file path.

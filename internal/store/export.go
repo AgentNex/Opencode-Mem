@@ -197,6 +197,16 @@ func (s *Store) exportChunk(dir string, mutations []Mutation) (ChunkMeta, error)
 	return meta, nil
 }
 
+// ReadExportChunk decodes one chunk of an export directory and verifies it
+// against its manifest entry. A push uses it to upload exactly what Export
+// wrote without duplicating the on-disk format.
+func ReadExportChunk(dir string, meta ChunkMeta) ([]ExportEntry, error) {
+	if err := importValidateChunkID(meta.ID); err != nil {
+		return nil, err
+	}
+	return importReadChunk(dir, meta)
+}
+
 // writeFileAtomic writes data to path through a temporary file in the same
 // directory, then renames it into place, so a reader never sees a partial file.
 func writeFileAtomic(path string, data []byte) error {

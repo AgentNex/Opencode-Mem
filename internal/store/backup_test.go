@@ -150,10 +150,10 @@ func TestRestoreRefusesForeignSQLiteFile(t *testing.T) {
 	backupAssertLiveIntact(t, s)
 }
 
-func TestRestoreRefusesOlderSchema(t *testing.T) {
+func TestRestoreMigratesOlderSchema(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	if _, err := s.DB.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion-1)); err != nil {
+	if _, err := s.SaveObservation(ctx, SaveInput{SessionID: "s1", Project: "x", Type: "bugfix", Title: "from-v1", Content: "older backup", Scope: "project"}); err != nil {
 		t.Fatal(err)
 	}
 	f := filepath.Join(t.TempDir(), "b.db")
@@ -161,15 +161,35 @@ func TestRestoreRefusesOlderSchema(t *testing.T) {
 		t.Fatalf("Backup: %v", err)
 	}
 
-	d := backupSeedLiveStore(t)
-	err := d.Restore(ctx, f)
-	if err == nil {
-		t.Fatal("expected restore of an older schema to fail")
+	// Reshape the copy into a v1-era backup: no sync_state table, version 1.
+	db, err := sql.Open("sqlite", f)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "unsupported schema version") {
-		t.Fatalf("unexpected error: %v", err)
+	if _, err := db.Exec(`DROP TABLE sync_state`); err != nil {
+		t.Fatalf("drop sync_state: %v", err)
 	}
-	backupAssertLiveIntact(t, d)
+	if _, err := db.Exec(`PRAGMA user_version = 1`); err != nil {
+		t.Fatalf("set version: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	d := openTestStore(t)
+	if err := d.Restore(ctx, f); err != nil {
+		t.Fatalf("Restore of a v1 backup: %v", err)
+	}
+	hits, _, err := d.SearchObservations(ctx, SearchQuery{Text: "from-v1", Project: "x", Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("restored rows: got %d hits for the v1 memory, want 1", len(hits))
+	}
+	if _, err := d.SyncStatus(ctx, "origin"); err != nil {
+		t.Fatalf("sync_state after restore: %v", err)
+	}
 }
 
 func TestRestoreRefusesMissingTable(t *testing.T) {
