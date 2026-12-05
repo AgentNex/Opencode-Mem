@@ -151,36 +151,14 @@ func TestRestoreRefusesForeignSQLiteFile(t *testing.T) {
 }
 
 func TestRestoreMigratesOlderSchema(t *testing.T) {
-	s := openTestStore(t)
 	ctx := context.Background()
-	if _, err := s.SaveObservation(ctx, SaveInput{SessionID: "s1", Project: "x", Type: "bugfix", Title: "from-v1", Content: "older backup", Scope: "project"}); err != nil {
-		t.Fatal(err)
-	}
-	f := filepath.Join(t.TempDir(), "b.db")
-	if err := s.Backup(ctx, f); err != nil {
-		t.Fatalf("Backup: %v", err)
-	}
-
-	// Reshape the copy into a v1-era backup: no sync_state table, version 1.
-	db, err := sql.Open("sqlite", f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`DROP TABLE sync_state`); err != nil {
-		t.Fatalf("drop sync_state: %v", err)
-	}
-	if _, err := db.Exec(`PRAGMA user_version = 1`); err != nil {
-		t.Fatalf("set version: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	f := createV1Database(t)
 
 	d := openTestStore(t)
 	if err := d.Restore(ctx, f); err != nil {
 		t.Fatalf("Restore of a v1 backup: %v", err)
 	}
-	hits, _, err := d.SearchObservations(ctx, SearchQuery{Text: "from-v1", Project: "x", Limit: 5})
+	hits, _, err := d.SearchObservations(ctx, SearchQuery{Text: "migration", Project: "x", Limit: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +167,80 @@ func TestRestoreMigratesOlderSchema(t *testing.T) {
 	}
 	if _, err := d.SyncStatus(ctx, "origin"); err != nil {
 		t.Fatalf("sync_state after restore: %v", err)
+	}
+}
+
+// TestRestoreKeepsSyncIdentityAndBookkeeping pins what a backup must carry for
+// replication to continue: restored rows keep their sync_id (so the next write
+// journals a real entity key) and sync_state keeps its remote's state/cursor.
+func TestRestoreKeepsSyncIdentityAndBookkeeping(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	in := SaveInput{SessionID: "s1", Project: "x", Type: "bugfix", Title: "identity", Content: "survives restore", Scope: "project"}
+	res, err := s.SaveObservation(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var syncID string
+	if err := s.DB.QueryRow(`SELECT COALESCE(sync_id, '') FROM observations WHERE id = ?`, res.ID).Scan(&syncID); err != nil {
+		t.Fatal(err)
+	}
+	if syncID == "" {
+		t.Fatal("saved observation has no sync_id")
+	}
+	if err := s.RecordSyncSuccess(ctx, "origin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPullCursor(ctx, "origin", 7); err != nil {
+		t.Fatal(err)
+	}
+
+	f := filepath.Join(t.TempDir(), "b.db")
+	if err := s.Backup(ctx, f); err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+
+	d := openTestStore(t)
+	if err := d.Restore(ctx, f); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	var restored string
+	if err := d.DB.QueryRow(`SELECT COALESCE(sync_id, '') FROM observations WHERE id = ?`, res.ID).Scan(&restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored != syncID {
+		t.Fatalf("restored sync_id = %q, want %q", restored, syncID)
+	}
+	if st, err := d.SyncStatus(ctx, "origin"); err != nil {
+		t.Fatal(err)
+	} else if st.State != "ok" {
+		t.Fatalf("restored sync state = %q, want ok", st.State)
+	}
+	if cursor, err := d.PullCursor(ctx, "origin"); err != nil {
+		t.Fatal(err)
+	} else if cursor != 7 {
+		t.Fatalf("restored pull cursor = %d, want 7", cursor)
+	}
+
+	// Saving the same memory again dedupes into the restored row; the journaled
+	// entity key must be that row's sync_id, never empty.
+	if _, err := d.SaveObservation(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	muts, err := d.PendingMutations(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(muts) == 0 {
+		t.Fatal("no journaled mutation after the save")
+	}
+	last := muts[len(muts)-1]
+	if last.EntityKey == "" {
+		t.Fatal("journaled entity_key is empty after restore")
+	}
+	if last.EntityKey != syncID {
+		t.Fatalf("journaled entity_key = %q, want the restored sync_id %q", last.EntityKey, syncID)
 	}
 }
 

@@ -24,9 +24,10 @@ func PreRestoreSnapshotPath(cfg config.Config) string {
 	return filepath.Join(cfg.DataDir, PreRestoreSnapshotName)
 }
 
-// backupTables lists the content tables copied by Restore in dependency order.
-// The FTS indexes are not copied: they are rebuilt from the content afterwards.
-var backupTables = []string{
+// backupContentTables lists the memory tables copied by Restore in dependency
+// order. The FTS indexes are not copied: they are rebuilt from the content
+// afterwards.
+var backupContentTables = []string{
 	"sessions",
 	"observations",
 	"observation_versions",
@@ -34,15 +35,30 @@ var backupTables = []string{
 	"memory_relations",
 }
 
+// backupSyncTables lists the replication bookkeeping copied along with the
+// content: the journal, its tombstones, imported chunks and per-remote state.
+// A restored store must keep the sync identity of its rows, or the next write
+// journals an empty entity key, and must keep its cursors, or a pull replays.
+var backupSyncTables = []string{
+	"sync_state",
+	"sync_chunks",
+	"sync_mutations",
+	"sync_delete_tombstones",
+}
+
 // backupColumns lists the columns copied from each table. Explicit lists mean a
 // backup whose layout drifted fails loudly instead of mis-mapping values
 // positionally.
 var backupColumns = map[string][]string{
-	"sessions":             {"id", "project", "directory", "started_at", "ended_at", "summary"},
-	"observations":         {"id", "session_id", "type", "title", "content", "project", "scope", "topic_key", "normalized_hash", "revision_count", "duplicate_count", "last_seen_at", "pinned", "created_at", "updated_at", "deleted_at", "review_after", "superseded_by"},
-	"observation_versions": {"id", "observation_id", "title", "content", "version", "created_at"},
-	"user_prompts":         {"id", "session_id", "content", "project", "created_at"},
-	"memory_relations":     {"id", "source_id", "target_id", "relation", "confidence", "judgment_status", "created_at"},
+	"sessions":               {"id", "project", "directory", "started_at", "ended_at", "summary", "sync_id"},
+	"observations":           {"id", "session_id", "type", "title", "content", "project", "scope", "topic_key", "normalized_hash", "revision_count", "duplicate_count", "last_seen_at", "pinned", "created_at", "updated_at", "deleted_at", "review_after", "superseded_by", "sync_id"},
+	"observation_versions":   {"id", "observation_id", "title", "content", "version", "created_at"},
+	"user_prompts":           {"id", "session_id", "content", "project", "created_at", "sync_id"},
+	"memory_relations":       {"id", "source_id", "target_id", "relation", "confidence", "judgment_status", "created_at"},
+	"sync_state":             {"remote", "state", "failures", "last_success", "last_error", "next_retry", "pull_cursor", "updated_at"},
+	"sync_chunks":            {"id", "sha256", "count", "from_seq", "to_seq", "imported_at"},
+	"sync_mutations":         {"seq", "entity", "entity_key", "op", "payload", "occurred_at", "acked_at"},
+	"sync_delete_tombstones": {"entity", "entity_key", "deleted_at"},
 }
 
 // Backup writes a consistent snapshot of the database to path using SQLite's
@@ -112,17 +128,24 @@ func (s *Store) Restore(ctx context.Context, path string) error {
 	}
 	defer tx.Rollback()
 
-	for i := len(backupTables) - 1; i >= 0; i-- {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM main.`+backupTables[i]); err != nil {
-			return fmt.Errorf("restore from %s: clear %s: %w", path, backupTables[i], err)
+	for i := len(backupSyncTables) - 1; i >= 0; i-- {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM main.`+backupSyncTables[i]); err != nil {
+			return fmt.Errorf("restore from %s: clear %s: %w", path, backupSyncTables[i], err)
+		}
+	}
+	for i := len(backupContentTables) - 1; i >= 0; i-- {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM main.`+backupContentTables[i]); err != nil {
+			return fmt.Errorf("restore from %s: clear %s: %w", path, backupContentTables[i], err)
 		}
 	}
 
-	for _, table := range backupTables {
-		cols := strings.Join(backupColumns[table], ", ")
-		stmt := fmt.Sprintf(`INSERT INTO main.%s(%s) SELECT %s FROM backup.%s`, table, cols, cols, table)
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("restore from %s: copy %s: %w", path, table, err)
+	for _, tables := range [][]string{backupContentTables, backupSyncTables} {
+		for _, table := range tables {
+			cols := strings.Join(backupColumns[table], ", ")
+			stmt := fmt.Sprintf(`INSERT INTO main.%s(%s) SELECT %s FROM backup.%s`, table, cols, cols, table)
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("restore from %s: copy %s: %w", path, table, err)
+			}
 		}
 	}
 
@@ -173,7 +196,13 @@ func validateBackupFile(ctx context.Context, path string) (int, error) {
 		return version, fmt.Errorf("backup schema is newer than this binary (have %d, want %d); upgrade opencode-mem", version, SchemaVersion)
 	}
 
-	for _, table := range backupTables {
+	// The sync tables arrived with v2; an older backup is migrated forward
+	// before it is restored, so it only has to carry the content tables.
+	required := append([]string{}, backupContentTables...)
+	if version >= 2 {
+		required = append(required, backupSyncTables...)
+	}
+	for _, table := range required {
 		var n int
 		if err := db.QueryRowContext(ctx,
 			`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table,
