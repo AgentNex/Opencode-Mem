@@ -57,5 +57,6 @@ func newRootCmd() *cobra.Command {
 		return usageError{err}
 	})
 	cmd.PersistentFlags().StringVar(&dataDir, "data-dir", "", "data directory (overrides OPENCODE_MEM_DATA_DIR)")
+	cmd.AddCommand(newBackupCmd(), newRestoreCmd())
 	return cmd
 }
