@@ -67,6 +67,7 @@ func newServeCmd() *cobra.Command {
 			srv := &http.Server{Handler: server.New(cfg, st)}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			startAutosync(ctx, st, cfg)
 
 			// --foreground selects attached mode; detached mode is owned by
 			// `opencode-mem daemon`, which launches this command in the background.

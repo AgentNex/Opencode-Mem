@@ -2,9 +2,9 @@ package store
 
 // SchemaVersion is the schema version this binary understands. It is stored in
 // SQLite's PRAGMA user_version and must only ever increase.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
-// schemaSQL is the complete v1 schema: the memory tables, their indexes, the
+// schemaSQL is the complete schema: the memory tables, their indexes, the
 // FTS5 virtual tables (trigram tokenizer) and the triggers that keep the FTS
 // index in sync with the content tables.
 const schemaSQL = `
@@ -86,6 +86,19 @@ CREATE TABLE IF NOT EXISTS sync_delete_tombstones (
     entity_key TEXT NOT NULL,
     deleted_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (entity, entity_key)
+);
+
+-- sync_state is the replication state of one remote: the last outcome, the
+-- error that stopped it, when to retry, and how far a pull has already read.
+CREATE TABLE IF NOT EXISTS sync_state (
+    remote TEXT PRIMARY KEY,
+    state TEXT NOT NULL DEFAULT 'idle',
+    failures INTEGER NOT NULL DEFAULT 0,
+    last_success TEXT,
+    last_error TEXT,
+    next_retry TEXT,
+    pull_cursor INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS memory_relations (

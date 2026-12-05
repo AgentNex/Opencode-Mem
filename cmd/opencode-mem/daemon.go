@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
 
+	"github.com/gentleman-programming/opencode-mem/internal/cloud"
 	"github.com/gentleman-programming/opencode-mem/internal/config"
 	"github.com/gentleman-programming/opencode-mem/internal/daemon"
+	"github.com/gentleman-programming/opencode-mem/internal/store"
+	opencode-memsync "github.com/gentleman-programming/opencode-mem/internal/sync"
 )
 
 func newDaemonCmd() *cobra.Command {
@@ -95,6 +99,16 @@ func newDaemonStatusCmd() *cobra.Command {
 			})
 		}),
 	}
+}
+
+// startAutosync launches the daemon's background replication loop when at
+// least one remote is enrolled. It returns immediately; the loop stops with ctx.
+func startAutosync(ctx context.Context, st *store.Store, cfg config.Config) {
+	remotes, err := cloud.LoadRemotes(cfg.RemotesPath)
+	if err != nil || len(remotes) == 0 {
+		return
+	}
+	go opencode-memsync.Auto(ctx, st, remotes)
 }
 
 // writeDaemonStatus renders a daemon status for humans.
