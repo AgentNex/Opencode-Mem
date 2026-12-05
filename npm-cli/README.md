@@ -16,6 +16,13 @@ Termux/Android ARM64 gets the `android/arm64` build automatically (a `linux` Go 
 dies under Android's seccomp filter). Supported: linux and darwin on arm64/amd64, and
 Android/Termux on arm64.
 
+npm 12 blocks package install scripts by default; the `postinstall` download is optional
+because the command downloads the binary on first run. To pre-download during install:
+
+```sh
+npm install -g --allow-scripts=@agentnex/opencode-mem @agentnex/opencode-mem
+```
+
 | Variable | Meaning |
 | --- | --- |
 | `OPENCODE_MEM_VERSION` | Release to install (default: this package's version, e.g. `v1.0.1`) |
