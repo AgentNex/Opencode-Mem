@@ -240,8 +240,13 @@ export function httpRouteFor(cmd: string, args: string[], input?: unknown): Http
       return { method: 'GET', path: `/prompts${query ? `?${query}` : ''}` };
     }
     case 'session': {
-      const sessionId =
-        isRecord(input) && typeof input.session_id === 'string' ? input.session_id : '';
+      const sessionId = isRecord(input)
+        ? typeof input.session === 'string'
+          ? input.session
+          : typeof input.session_id === 'string'
+            ? input.session_id
+            : ''
+        : '';
       if (id === 'start') return { method: 'POST', path: '/sessions', body: input };
       if (id === 'end') {
         return {

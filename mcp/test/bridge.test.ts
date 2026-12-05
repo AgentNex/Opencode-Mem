@@ -104,6 +104,29 @@ test('uses the HTTP API with a bearer token when OPENCODE_MEM_URL is set', async
   }
 });
 
+test('session end builds the HTTP path from the session input', async () => {
+  const requests: string[] = [];
+  const srv = createServer((req, res) => {
+    requests.push(req.url ?? '');
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ ok: true, data: {} }));
+  });
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address() as AddressInfo;
+  try {
+    await withEnv(
+      { OPENCODE_MEM_URL: `http://127.0.0.1:${port}`, OPENCODE_MEM_TOKEN: 'secret' },
+      async () => {
+        const r = await callOpencode-Mem('session', ['end'], { session: 's1' });
+        assert.equal(r.ok, true);
+      },
+    );
+    assert.equal(requests[0], '/sessions/s1/end');
+  } finally {
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
+});
+
 test('server() builds an McpServer named opencode-mem', () => {
   const s = server();
   assert.ok(s instanceof McpServer);

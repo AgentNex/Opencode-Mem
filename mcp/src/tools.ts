@@ -16,6 +16,16 @@ const OBSERVATION_TYPES = [
 
 const SCOPES = ['project', 'personal', 'global'] as const;
 
+/** Verdicts an agent can reach about how two memories relate. */
+const RELATIONS = [
+  'related',
+  'compatible',
+  'scoped',
+  'supersedes',
+  'conflicts_with',
+  'not_conflict',
+] as const;
+
 function ok(data: unknown): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(data ?? null) }] };
 }
@@ -128,5 +138,165 @@ export function registerTools(server: McpServer): void {
       }),
     },
     async ({ id, hard }) => run('delete', [String(id)], { hard }),
+  );
+
+  server.registerTool(
+    'mem_pin',
+    {
+      description: 'Pin a memory so it is always included in context.',
+      inputSchema: z.object({
+        id: z.number().int().positive().describe('Observation id'),
+      }),
+    },
+    async ({ id }) => run('pin', [String(id)]),
+  );
+
+  server.registerTool(
+    'mem_unpin',
+    {
+      description: 'Unpin a memory so it stops being forced into context.',
+      inputSchema: z.object({
+        id: z.number().int().positive().describe('Observation id'),
+      }),
+    },
+    async ({ id }) => run('unpin', [String(id)]),
+  );
+
+  server.registerTool(
+    'mem_save_prompt',
+    {
+      description:
+        'Capture a user prompt for the current session, so it can be searched later with mem_search_prompts.',
+      inputSchema: z.object({
+        content: z.string().min(1).describe('The prompt text'),
+        session_id: z.string().optional().describe('Session to attribute the prompt to'),
+        project: z.string().optional().describe('Project name; resolved from the cwd when omitted'),
+      }),
+    },
+    async ({ content, session_id, project }) =>
+      run('prompt', ['save'], { content, session: session_id, project }),
+  );
+
+  server.registerTool(
+    'mem_search_prompts',
+    {
+      description: 'Search captured user prompts by text, newest first.',
+      inputSchema: z.object({
+        query: z.string().optional().describe('Text to search for; omit to list recent prompts'),
+        project: z.string().optional().describe('Only this project (global prompts still match)'),
+        limit: z.number().int().positive().optional().describe('Maximum number of results'),
+      }),
+    },
+    async ({ query, project, limit }) =>
+      run('prompt', ['search', ...(query ? [query] : [])], { project, limit }),
+  );
+
+  server.registerTool(
+    'mem_session_start',
+    {
+      description:
+        'Start a new explicit session and return its id. Thread the id through later saves and calls to mem_session_end or mem_session_summary.',
+      inputSchema: z.object({
+        project: z.string().optional().describe('Project name; resolved from the cwd when omitted'),
+        directory: z.string().optional().describe('Working directory for the session'),
+      }),
+    },
+    async ({ project, directory }) => run('session', ['start'], { project, directory }),
+  );
+
+  server.registerTool(
+    'mem_session_end',
+    {
+      description: 'Mark a session as finished.',
+      inputSchema: z.object({
+        session_id: z.string().min(1).describe('Session id returned by mem_session_start'),
+      }),
+    },
+    async ({ session_id }) => run('session', ['end'], { session: session_id }),
+  );
+
+  server.registerTool(
+    'mem_session_summary',
+    {
+      description: 'Store a summary for a session, typically when handing off or closing it.',
+      inputSchema: z.object({
+        session_id: z.string().min(1).describe('Session id returned by mem_session_start'),
+        summary: z.string().min(1).describe('What happened, what is done and what comes next'),
+      }),
+    },
+    async ({ session_id, summary }) => run('session', ['summary'], { session: session_id, summary }),
+  );
+
+  server.registerTool(
+    'mem_stats',
+    {
+      description: 'Counts of saved memories by type, scope and project.',
+      inputSchema: z.object({
+        project: z.string().optional().describe('Limit the counts to this project'),
+      }),
+    },
+    async ({ project }) => run('stats', [], { project }),
+  );
+
+  server.registerTool(
+    'mem_list_projects',
+    {
+      description: 'List the projects that have saved memories.',
+      inputSchema: z.object({}),
+    },
+    async () => run('projects', []),
+  );
+
+  server.registerTool(
+    'mem_judge',
+    {
+      description:
+        'Record a verdict you already reached about how two memories relate. Persists the relation; no model runs inside Opencode-Mem.',
+      inputSchema: z.object({
+        source_id: z.number().int().positive().describe('Observation the verdict starts from'),
+        target_id: z.number().int().positive().describe('Observation the verdict is about'),
+        relation: z.enum(RELATIONS).describe('How source relates to target'),
+        confidence: z.number().min(0).max(1).optional().describe('Confidence from 0 to 1'),
+      }),
+    },
+    async ({ source_id, target_id, relation, confidence }) =>
+      run('judge', [], { source_id, target_id, relation, confidence }),
+  );
+
+  server.registerTool(
+    'mem_compare',
+    {
+      description: 'Compare two memories and persist the verdict you reached about their relation.',
+      inputSchema: z.object({
+        source_id: z.number().int().positive().describe('First observation'),
+        target_id: z.number().int().positive().describe('Second observation'),
+        relation: z.enum(RELATIONS).describe('How the two observations relate'),
+        confidence: z.number().min(0).max(1).optional().describe('Confidence from 0 to 1'),
+      }),
+    },
+    async ({ source_id, target_id, relation, confidence }) =>
+      run('compare', [], { source_id, target_id, relation, confidence }),
+  );
+
+  server.registerTool(
+    'mem_suggest_topic_key',
+    {
+      description:
+        'Suggest a stable topic key for a memory from its type and title, e.g. architecture/auth-model. Deterministic; use it before saving so later saves update the same topic.',
+      inputSchema: z.object({
+        type: z.enum(OBSERVATION_TYPES).describe('Kind of memory'),
+        title: z.string().min(1).describe('Memory title to slug'),
+      }),
+    },
+    async ({ type, title }) => run('suggest-topic-key', [], { type, title }),
+  );
+
+  server.registerTool(
+    'mem_doctor',
+    {
+      description: 'Check the Opencode-Mem store: schema version, integrity, FTS index and orphans.',
+      inputSchema: z.object({}),
+    },
+    async () => run('doctor', []),
   );
 }
